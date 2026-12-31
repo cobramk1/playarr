@@ -1,0 +1,1 @@
+{"root":["./src/app.tsx","./src/main.tsx","./src/components/addgamemodal.tsx","./src/components/postercard.tsx","./src/lib/api.ts","./src/pages/activitypage.tsx","./src/pages/calendarpage.tsx","./src/pages/gamedetailpage.tsx","./src/pages/librarypage.tsx","./src/pages/settingspage.tsx","./src/pages/wantedpage.tsx"],"version":"5.9.3"}

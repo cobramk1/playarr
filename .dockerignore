@@ -1,0 +1,14 @@
+node_modules
+server/node_modules
+web/node_modules
+server/dist
+web/dist
+config
+data
+.git
+.env
+.DS_Store
+*.log
+*.db
+*.db-shm
+*.db-wal

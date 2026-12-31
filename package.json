@@ -1,0 +1,17 @@
+{
+  "name": "playarr",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Self-hosted Dockerized game library manager inspired by Sonarr and Radarr",
+  "scripts": {
+    "install:all": "npm --prefix server install && npm --prefix web install",
+    "build": "npm --prefix web run build && npm --prefix server run build",
+    "dev:server": "npm --prefix server run dev",
+    "dev:web": "npm --prefix web run dev",
+    "start": "node server/dist/index.js",
+    "test": "node server/tests/e2e.mjs"
+  },
+  "engines": {
+    "node": ">=22.5.0"
+  }
+}
