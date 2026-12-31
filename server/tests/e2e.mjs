@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
+import http from 'node:http';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -36,10 +37,52 @@ async function waitForHealth(baseUrl, timeoutMs = 10000) {
   throw new Error('Server did not become healthy within timeout');
 }
 
+function startMockTorznabServer() {
+  return new Promise((resolve, reject) => {
+    const server = http.createServer((req, res) => {
+      const url = new URL(req.url || '/', 'http://127.0.0.1');
+      const t = url.searchParams.get('t');
+      res.setHeader('Content-Type', 'application/xml; charset=utf-8');
+      if (t === 'caps') {
+        res.end('<?xml version="1.0" encoding="UTF-8"?><caps><searching><search available="yes"/></searching></caps>');
+        return;
+      }
+      if (t === 'search') {
+        res.end(`<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:torznab="http://torznab.com/schemas/2015/feed">
+  <channel>
+    <title>Mock Torznab</title>
+    <item>
+      <title>Hollow Knight v1.5.78 Win64 GOG</title>
+      <guid>mock-hollow-knight-1</guid>
+      <link>magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567&amp;dn=Hollow+Knight</link>
+      <size>7500000000</size>
+      <pubDate>Fri, 01 Jan 2027 00:00:00 GMT</pubDate>
+      <torznab:attr name="seeders" value="42" />
+      <torznab:attr name="peers" value="50" />
+      <torznab:attr name="size" value="7500000000" />
+    </item>
+  </channel>
+</rss>`);
+        return;
+      }
+      res.statusCode = 404;
+      res.end('<error code="404" description="Unknown request"/>');
+    });
+    server.on('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      const addr = server.address();
+      resolve({ server, port: addr.port, url: `http://127.0.0.1:${addr.port}/api` });
+    });
+  });
+}
+
 async function main() {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'playarr-e2e-'));
   const configDir = path.join(tmpDir, 'config');
   const dataDir = path.join(tmpDir, 'data');
+  const blackholeDir = path.join(tmpDir, 'blackhole');
+  const mockTorznab = await startMockTorznabServer();
   const port = await getFreePort();
   const baseUrl = `http://127.0.0.1:${port}`;
 
@@ -167,6 +210,120 @@ async function main() {
     assert.ok(history.some((e) => e.eventType === 'artifact_imported'), 'Expected artifact_imported event');
     console.log('✓ /profiles, /providers, /wanted, /queue, /history, /system/status');
 
+    // 10. Download Clients CRUD, secret masking & test
+    const bhRes = await fetch(`${baseUrl}/api/v1/download-clients`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: 'Test Blackhole',
+        protocol: 'torrent',
+        implementation: 'blackhole',
+        downloadDir: blackholeDir,
+        enabled: true,
+        priority: 1,
+      }),
+    });
+    assert.equal(bhRes.status, 201);
+    const bhClient = await bhRes.json();
+
+    const qbtRes = await fetch(`${baseUrl}/api/v1/download-clients`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: 'Test qBittorrent',
+        protocol: 'torrent',
+        implementation: 'qbittorrent',
+        host: '127.0.0.1',
+        port: 8080,
+        username: 'admin',
+        password: 'supersecretpassword',
+        enabled: false,
+        priority: 10,
+      }),
+    });
+    assert.equal(qbtRes.status, 201);
+    const qbtClient = await qbtRes.json();
+    assert.equal(qbtClient.password, '••••••••');
+    assert.equal(qbtClient.hasPassword, true);
+
+    const bhTestRes = await fetch(`${baseUrl}/api/v1/download-clients/${bhClient.id}/test`, {
+      method: 'POST',
+    });
+    assert.equal(bhTestRes.status, 200);
+    const bhTest = await bhTestRes.json();
+    assert.equal(bhTest.ok, true);
+
+    const clientsList = await (await fetch(`${baseUrl}/api/v1/download-clients`)).json();
+    assert.equal(clientsList.length, 2);
+    console.log('✓ Download clients CRUD, secret masking, and blackhole test');
+
+    // 11. Indexers CRUD, test & interactive release search
+    const idxRes = await fetch(`${baseUrl}/api/v1/indexers`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: 'Mock Torznab',
+        protocol: 'torrent',
+        implementation: 'torznab',
+        baseUrl: mockTorznab.url,
+        apiKey: 'mock-secret-key',
+        categories: '1000,4050',
+        enableSearch: true,
+        enableRss: true,
+        priority: 10,
+        minimumSeeders: 1,
+        downloadClientId: bhClient.id,
+      }),
+    });
+    assert.equal(idxRes.status, 201);
+    const indexer = await idxRes.json();
+    assert.equal(indexer.apiKey, '••••••••');
+    assert.equal(indexer.hasApiKey, true);
+
+    const idxTestRes = await fetch(`${baseUrl}/api/v1/indexers/${indexer.id}/test`, { method: 'POST' });
+    assert.equal(idxTestRes.status, 200);
+    const idxTest = await idxTestRes.json();
+    assert.equal(idxTest.ok, true);
+
+    const relRes = await fetch(`${baseUrl}/api/v1/games/${game.id}/releases`);
+    assert.equal(relRes.status, 200);
+    const relData = await relRes.json();
+    assert.equal(relData.releases.length, 1);
+    const release = relData.releases[0];
+    assert.equal(release.platform, 'win64');
+    assert.equal(release.version, '1.5.78');
+    assert.equal(release.seeders, 42);
+    assert.ok(release.score > 0);
+    console.log('✓ Indexer CRUD, test, and interactive Torznab release search');
+
+    // 12. Grab release -> writes to blackhole dir + logs queue & history
+    const grabRes = await fetch(`${baseUrl}/api/v1/releases/grab`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        gameId: game.id,
+        indexerId: release.indexerId,
+        downloadClientId: release.downloadClientId,
+        title: release.title,
+        downloadUrl: release.downloadUrl,
+        protocol: release.protocol,
+        platform: release.platform,
+        version: release.version,
+        sizeBytes: release.sizeBytes,
+      }),
+    });
+    assert.equal(grabRes.status, 201);
+    const grabData = await grabRes.json();
+    assert.equal(grabData.ok, true);
+    assert.equal(grabData.clientName, 'Test Blackhole');
+    assert.ok(grabData.savedPath && fs.existsSync(grabData.savedPath), 'Expected magnet file in blackhole dir');
+
+    const queueAfter = await (await fetch(`${baseUrl}/api/v1/queue`)).json();
+    assert.ok(queueAfter.some((j) => j.id === grabData.jobId));
+    const historyAfter = await (await fetch(`${baseUrl}/api/v1/history`)).json();
+    assert.ok(historyAfter.some((e) => e.eventType === 'release_grabbed'));
+    console.log('✓ POST /api/v1/releases/grab wrote magnet to blackhole and logged queue/history');
+
     console.log('\nAll Playarr E2E tests passed!');
   } catch (err) {
     console.error('E2E failure:', err);
@@ -174,6 +331,7 @@ async function main() {
     console.error('STDERR:', stderr);
     process.exitCode = 1;
   } finally {
+    mockTorznab.server.close();
     child.kill('SIGTERM');
     await new Promise((r) => child.once('exit', r));
     fs.rmSync(tmpDir, { recursive: true, force: true });

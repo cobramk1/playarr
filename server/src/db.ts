@@ -110,14 +110,78 @@ export function initDatabase(config: AppConfig): PlayarrDB {
       created_at TEXT NOT NULL
     );
 
+    CREATE TABLE IF NOT EXISTS download_clients (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL,
+      protocol TEXT NOT NULL,
+      implementation TEXT NOT NULL,
+      host TEXT NOT NULL DEFAULT 'localhost',
+      port INTEGER NOT NULL DEFAULT 8080,
+      use_ssl INTEGER NOT NULL DEFAULT 0,
+      url_base TEXT NOT NULL DEFAULT '',
+      username TEXT NOT NULL DEFAULT '',
+      password TEXT NOT NULL DEFAULT '',
+      api_key TEXT NOT NULL DEFAULT '',
+      category TEXT NOT NULL DEFAULT 'playarr',
+      download_dir TEXT NOT NULL DEFAULT '',
+      enabled INTEGER NOT NULL DEFAULT 1,
+      priority INTEGER NOT NULL DEFAULT 1,
+      remove_completed INTEGER NOT NULL DEFAULT 0,
+      last_tested_at TEXT,
+      last_test_ok INTEGER,
+      last_test_message TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS indexers (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL,
+      protocol TEXT NOT NULL,
+      implementation TEXT NOT NULL,
+      base_url TEXT NOT NULL,
+      api_key TEXT NOT NULL DEFAULT '',
+      categories TEXT NOT NULL DEFAULT '1000,4050',
+      enable_rss INTEGER NOT NULL DEFAULT 1,
+      enable_search INTEGER NOT NULL DEFAULT 1,
+      priority INTEGER NOT NULL DEFAULT 25,
+      minimum_seeders INTEGER NOT NULL DEFAULT 1,
+      download_client_id INTEGER REFERENCES download_clients(id) ON DELETE SET NULL,
+      tags_json TEXT NOT NULL DEFAULT '[]',
+      last_tested_at TEXT,
+      last_test_ok INTEGER,
+      last_test_message TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
     CREATE INDEX IF NOT EXISTS idx_artifacts_game_id ON artifacts(game_id);
     CREATE INDEX IF NOT EXISTS idx_addons_game_id ON game_addons(game_id);
     CREATE INDEX IF NOT EXISTS idx_queue_status ON queue_jobs(status);
     CREATE INDEX IF NOT EXISTS idx_history_created ON history_events(created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_indexers_priority ON indexers(priority ASC);
+    CREATE INDEX IF NOT EXISTS idx_download_clients_priority ON download_clients(priority ASC);
   `);
 
+  migrateQueueJobsColumns(db);
   seedDefaults(db, config);
   return db;
+}
+
+function migrateQueueJobsColumns(db: PlayarrDB): void {
+  const cols = db.prepare('PRAGMA table_info(queue_jobs)').all() as Array<{ name: string }>;
+  const existing = new Set(cols.map((c) => c.name));
+  const additions: Array<[string, string]> = [
+    ['indexer_id', 'INTEGER REFERENCES indexers(id) ON DELETE SET NULL'],
+    ['download_client_id', 'INTEGER REFERENCES download_clients(id) ON DELETE SET NULL'],
+    ['download_url', 'TEXT'],
+    ['external_id', 'TEXT'],
+  ];
+  for (const [name, definition] of additions) {
+    if (!existing.has(name)) {
+      db.exec(`ALTER TABLE queue_jobs ADD COLUMN ${name} ${definition};`);
+    }
+  }
 }
 
 function seedDefaults(db: PlayarrDB, config: AppConfig): void {

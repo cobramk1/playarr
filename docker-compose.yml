@@ -1,7 +1,8 @@
 services:
   playarr:
-    build: .
-    image: playarr:local
+    image: ghcr.io/cobramk1/playarr:latest
+    # Uncomment to build locally from source instead of pulling from GHCR:
+    # build: .
     container_name: playarr
     restart: unless-stopped
     ports:

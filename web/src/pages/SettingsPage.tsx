@@ -8,6 +8,8 @@ import {
   type QualityProfile,
   type SystemStatus,
 } from '../lib/api';
+import { IndexersSettings } from '../components/IndexersSettings';
+import { DownloadClientsSettings } from '../components/DownloadClientsSettings';
 
 export function SettingsPage({
   status,
@@ -18,7 +20,9 @@ export function SettingsPage({
   onRefreshGlobal: () => void;
   onNotify: (msg: string, kind?: 'info' | 'error') => void;
 }) {
-  const [section, setSection] = useState<'general' | 'metadata' | 'profiles' | 'providers'>('general');
+  const [section, setSection] = useState<
+    'general' | 'metadata' | 'profiles' | 'indexers' | 'download_clients' | 'providers'
+  >('general');
   const [settings, setSettings] = useState<Record<string, string>>({});
   const [profiles, setProfiles] = useState<QualityProfile[]>([]);
   const [providers, setProviders] = useState<Provider[]>([]);
@@ -92,6 +96,8 @@ export function SettingsPage({
             ['general', 'General & Media'],
             ['metadata', 'Metadata (IGDB)'],
             ['profiles', 'Quality Profiles'],
+            ['indexers', 'Indexers'],
+            ['download_clients', 'Download Clients'],
             ['providers', 'Providers'],
           ] as const
         ).map(([key, label]) => (
@@ -340,6 +346,14 @@ export function SettingsPage({
             </button>
           </form>
         </div>
+      )}
+
+      {section === 'indexers' && (
+        <IndexersSettings onRefreshGlobal={onRefreshGlobal} onNotify={onNotify} />
+      )}
+
+      {section === 'download_clients' && (
+        <DownloadClientsSettings onRefreshGlobal={onRefreshGlobal} onNotify={onNotify} />
       )}
 
       {section === 'providers' && (

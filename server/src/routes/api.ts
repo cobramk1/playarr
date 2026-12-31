@@ -7,7 +7,24 @@ import { getSetting, getSettingsMap, logHistory, setSetting, type PlayarrDB } fr
 import { broadcast } from '../events.js';
 import { isIgdbConfigured, lookupGames, slugify } from '../services/metadata.js';
 import {
+  searchIndexers,
+  testIndexer,
+  type IndexerConfig,
+  type IndexerImplementation,
+  type ReleaseProtocol,
+} from '../services/indexers.js';
+import {
+  rowToClientConfig,
+  selectDownloadClient,
+  sendToDownloadClient,
+  testDownloadClient,
+  type DownloadClientConfig,
+  type DownloadClientImplementation,
+  type DownloadClientRow,
+} from '../services/downloadClients.js';
+import {
   importFileIntoLibrary,
+  parseFilename,
   recalculateGameStatus,
   scanLibraryDisk,
   scanWatchFolder,
@@ -114,6 +131,63 @@ function mapHistory(row: Record<string, unknown>) {
   };
 }
 
+const MASK = '••••••••';
+
+function mapIndexer(row: Record<string, unknown>) {
+  const apiKey = String(row.api_key || '');
+  return {
+    id: row.id,
+    name: row.name,
+    protocol: row.protocol,
+    implementation: row.implementation,
+    baseUrl: row.base_url,
+    apiKey: apiKey ? MASK : '',
+    hasApiKey: Boolean(apiKey),
+    categories: row.categories || '',
+    enableRss: Boolean(row.enable_rss),
+    enableSearch: Boolean(row.enable_search),
+    priority: row.priority,
+    minimumSeeders: row.minimum_seeders,
+    downloadClientId: row.download_client_id ?? null,
+    tags: JSON.parse((row.tags_json as string) || '[]'),
+    lastTestedAt: row.last_tested_at || null,
+    lastTestOk: row.last_test_ok === null || row.last_test_ok === undefined ? null : Boolean(row.last_test_ok),
+    lastTestMessage: row.last_test_message || null,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+function mapDownloadClient(row: Record<string, unknown>) {
+  const password = String(row.password || '');
+  const apiKey = String(row.api_key || '');
+  return {
+    id: row.id,
+    name: row.name,
+    protocol: row.protocol,
+    implementation: row.implementation,
+    host: row.host,
+    port: row.port,
+    useSsl: Boolean(row.use_ssl),
+    urlBase: row.url_base || '',
+    username: row.username || '',
+    password: password ? MASK : '',
+    hasPassword: Boolean(password),
+    apiKey: apiKey ? MASK : '',
+    hasApiKey: Boolean(apiKey),
+    category: row.category || '',
+    downloadDir: row.download_dir || '',
+    enabled: Boolean(row.enabled),
+    priority: row.priority,
+    removeCompleted: Boolean(row.remove_completed),
+    lastTestedAt: row.last_tested_at || null,
+    lastTestOk: row.last_test_ok === null || row.last_test_ok === undefined ? null : Boolean(row.last_test_ok),
+    lastTestMessage: row.last_test_message || null,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
 function escapeIcs(value: string): string {
   return value.replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\n/g, '\\n');
 }
@@ -171,6 +245,10 @@ export function createApiRouter(db: PlayarrDB, config: AppConfig): Router {
     const totalSizeBytes = (
       db.prepare('SELECT COALESCE(SUM(size_bytes), 0) AS s FROM artifacts').get() as { s: number }
     ).s;
+    const indexersCount = (db.prepare('SELECT COUNT(*) AS c FROM indexers').get() as { c: number }).c;
+    const downloadClientsCount = (
+      db.prepare('SELECT COUNT(*) AS c FROM download_clients').get() as { c: number }
+    ).c;
 
     res.json({
       version: config.version,
@@ -184,6 +262,8 @@ export function createApiRouter(db: PlayarrDB, config: AppConfig): Router {
         artifacts: artifactsCount,
         activeQueue: activeQueueCount,
         wantedTotal: missingCount + updatesCount + unverifiedCount,
+        indexers: indexersCount,
+        downloadClients: downloadClientsCount,
       },
       storage: {
         totalSizeBytes,
@@ -846,6 +926,497 @@ export function createApiRouter(db: PlayarrDB, config: AppConfig): Router {
       steamgriddb_api_key_set: Boolean(map.steamgriddb_api_key),
       steamgriddb_api_key: map.steamgriddb_api_key ? '••••••••' : '',
     });
+  });
+
+  // Indexers
+  const indexerSchema = z.object({
+    name: z.string().min(1).max(120),
+    protocol: z.enum(['torrent', 'usenet', 'http']),
+    implementation: z.enum(['torznab', 'newznab', 'rss', 'json_api']),
+    baseUrl: z.string().url().or(z.string().min(1)),
+    apiKey: z.string().optional().default(''),
+    categories: z.string().optional().default('1000,4050'),
+    enableRss: z.boolean().optional().default(true),
+    enableSearch: z.boolean().optional().default(true),
+    priority: z.number().int().min(1).max(500).optional().default(25),
+    minimumSeeders: z.number().int().min(0).max(10000).optional().default(1),
+    downloadClientId: z.number().int().positive().nullable().optional().default(null),
+    tags: z.array(z.string()).optional().default([]),
+  });
+
+  router.get('/indexers', (_req, res) => {
+    const rows = db
+      .prepare('SELECT * FROM indexers ORDER BY priority ASC, id ASC')
+      .all() as Array<Record<string, unknown>>;
+    res.json(rows.map(mapIndexer));
+  });
+
+  router.get('/indexers/search', async (req, res) => {
+    const q = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+    if (!q) {
+      res.status(400).json({ error: 'Query parameter q is required' });
+      return;
+    }
+    const result = await searchIndexers(db, q);
+    res.json(result);
+  });
+
+  router.post('/indexers/test', async (req, res) => {
+    const parsed = indexerSchema.extend({ id: z.number().int().positive().optional() }).safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid indexer configuration', details: parsed.error.flatten() });
+      return;
+    }
+    const d = parsed.data;
+    let apiKey = d.apiKey || '';
+    if (d.id && apiKey === MASK) {
+      const existing = db.prepare('SELECT api_key FROM indexers WHERE id = ?').get(d.id) as
+        | { api_key: string }
+        | undefined;
+      apiKey = existing?.api_key || '';
+    }
+    const cfg: IndexerConfig = {
+      id: d.id,
+      name: d.name,
+      protocol: d.protocol,
+      implementation: d.implementation,
+      baseUrl: d.baseUrl,
+      apiKey,
+      categories: d.categories,
+      enableRss: d.enableRss,
+      enableSearch: d.enableSearch,
+      priority: d.priority,
+      minimumSeeders: d.minimumSeeders,
+      downloadClientId: d.downloadClientId,
+      tags: d.tags,
+    };
+    const result = await testIndexer(cfg);
+    res.json(result);
+  });
+
+  router.post('/indexers', (req, res) => {
+    const parsed = indexerSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid indexer payload', details: parsed.error.flatten() });
+      return;
+    }
+    const d = parsed.data;
+    const now = new Date().toISOString();
+    const r = db
+      .prepare(`
+        INSERT INTO indexers
+          (name, protocol, implementation, base_url, api_key, categories, enable_rss, enable_search, priority, minimum_seeders, download_client_id, tags_json, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `)
+      .run(
+        d.name.trim(),
+        d.protocol,
+        d.implementation,
+        d.baseUrl.trim(),
+        d.apiKey || '',
+        d.categories || '',
+        d.enableRss ? 1 : 0,
+        d.enableSearch ? 1 : 0,
+        d.priority,
+        d.minimumSeeders,
+        d.downloadClientId ?? null,
+        JSON.stringify(d.tags || []),
+        now,
+        now
+      );
+    const created = db
+      .prepare('SELECT * FROM indexers WHERE id = ?')
+      .get(Number(r.lastInsertRowid)) as Record<string, unknown>;
+    logHistory(db, 'indexer_added', `Added indexer "${d.name.trim()}" (${d.implementation})`, null);
+    res.status(201).json(mapIndexer(created));
+  });
+
+  router.put('/indexers/:id', (req, res) => {
+    const id = Number(req.params.id);
+    const existing = db.prepare('SELECT * FROM indexers WHERE id = ?').get(id) as
+      | Record<string, unknown>
+      | undefined;
+    if (!existing) {
+      res.status(404).json({ error: 'Indexer not found' });
+      return;
+    }
+    const parsed = indexerSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid indexer payload', details: parsed.error.flatten() });
+      return;
+    }
+    const d = parsed.data;
+    const apiKey = d.apiKey === MASK ? String(existing.api_key || '') : d.apiKey || '';
+    db.prepare(`
+      UPDATE indexers
+      SET name = ?, protocol = ?, implementation = ?, base_url = ?, api_key = ?, categories = ?,
+          enable_rss = ?, enable_search = ?, priority = ?, minimum_seeders = ?, download_client_id = ?,
+          tags_json = ?, updated_at = ?
+      WHERE id = ?
+    `).run(
+      d.name.trim(),
+      d.protocol,
+      d.implementation,
+      d.baseUrl.trim(),
+      apiKey,
+      d.categories || '',
+      d.enableRss ? 1 : 0,
+      d.enableSearch ? 1 : 0,
+      d.priority,
+      d.minimumSeeders,
+      d.downloadClientId ?? null,
+      JSON.stringify(d.tags || []),
+      new Date().toISOString(),
+      id
+    );
+    const updated = db.prepare('SELECT * FROM indexers WHERE id = ?').get(id) as Record<string, unknown>;
+    res.json(mapIndexer(updated));
+  });
+
+  router.delete('/indexers/:id', (req, res) => {
+    const id = Number(req.params.id);
+    const existing = db.prepare('SELECT name FROM indexers WHERE id = ?').get(id) as { name: string } | undefined;
+    if (!existing) {
+      res.status(404).json({ error: 'Indexer not found' });
+      return;
+    }
+    db.prepare('DELETE FROM indexers WHERE id = ?').run(id);
+    logHistory(db, 'indexer_deleted', `Deleted indexer "${existing.name}"`, null);
+    res.status(204).send();
+  });
+
+  router.post('/indexers/:id/test', async (req, res) => {
+    const id = Number(req.params.id);
+    const row = db.prepare('SELECT * FROM indexers WHERE id = ?').get(id) as Record<string, unknown> | undefined;
+    if (!row) {
+      res.status(404).json({ error: 'Indexer not found' });
+      return;
+    }
+    const cfg: IndexerConfig = {
+      id,
+      name: String(row.name),
+      protocol: row.protocol as ReleaseProtocol,
+      implementation: row.implementation as IndexerImplementation,
+      baseUrl: String(row.base_url),
+      apiKey: String(row.api_key || ''),
+      categories: String(row.categories || ''),
+      enableRss: Boolean(row.enable_rss),
+      enableSearch: Boolean(row.enable_search),
+      priority: Number(row.priority),
+      minimumSeeders: Number(row.minimum_seeders),
+      downloadClientId: (row.download_client_id as number | null) ?? null,
+      tags: JSON.parse(String(row.tags_json || '[]')),
+    };
+    const result = await testIndexer(cfg);
+    db.prepare(
+      'UPDATE indexers SET last_tested_at = ?, last_test_ok = ?, last_test_message = ?, updated_at = ? WHERE id = ?'
+    ).run(new Date().toISOString(), result.ok ? 1 : 0, result.message, new Date().toISOString(), id);
+    res.json(result);
+  });
+
+  // Download Clients
+  const downloadClientSchema = z.object({
+    name: z.string().min(1).max(120),
+    protocol: z.enum(['torrent', 'usenet', 'http']),
+    implementation: z.enum(['qbittorrent', 'transmission', 'sabnzbd', 'nzbget', 'aria2', 'blackhole']),
+    host: z.string().optional().default('localhost'),
+    port: z.number().int().min(0).max(65535).optional().default(8080),
+    useSsl: z.boolean().optional().default(false),
+    urlBase: z.string().optional().default(''),
+    username: z.string().optional().default(''),
+    password: z.string().optional().default(''),
+    apiKey: z.string().optional().default(''),
+    category: z.string().optional().default('playarr'),
+    downloadDir: z.string().optional().default(''),
+    enabled: z.boolean().optional().default(true),
+    priority: z.number().int().min(1).max(500).optional().default(1),
+    removeCompleted: z.boolean().optional().default(false),
+  });
+
+  router.get('/download-clients', (_req, res) => {
+    const rows = db
+      .prepare('SELECT * FROM download_clients ORDER BY priority ASC, id ASC')
+      .all() as Array<Record<string, unknown>>;
+    res.json(rows.map(mapDownloadClient));
+  });
+
+  router.post('/download-clients/test', async (req, res) => {
+    const parsed = downloadClientSchema
+      .extend({ id: z.number().int().positive().optional() })
+      .safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid download client configuration', details: parsed.error.flatten() });
+      return;
+    }
+    const d = parsed.data;
+    let password = d.password || '';
+    let apiKey = d.apiKey || '';
+    if (d.id && (password === MASK || apiKey === MASK)) {
+      const existing = db
+        .prepare('SELECT password, api_key FROM download_clients WHERE id = ?')
+        .get(d.id) as { password: string; api_key: string } | undefined;
+      if (password === MASK) password = existing?.password || '';
+      if (apiKey === MASK) apiKey = existing?.api_key || '';
+    }
+    const cfg: DownloadClientConfig = {
+      id: d.id,
+      name: d.name,
+      protocol: d.protocol,
+      implementation: d.implementation,
+      host: d.host,
+      port: d.port,
+      useSsl: d.useSsl,
+      urlBase: d.urlBase,
+      username: d.username,
+      password,
+      apiKey,
+      category: d.category,
+      downloadDir: d.downloadDir,
+      enabled: d.enabled,
+      priority: d.priority,
+      removeCompleted: d.removeCompleted,
+    };
+    const result = await testDownloadClient(cfg, config);
+    res.json(result);
+  });
+
+  router.post('/download-clients', (req, res) => {
+    const parsed = downloadClientSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid download client payload', details: parsed.error.flatten() });
+      return;
+    }
+    const d = parsed.data;
+    const now = new Date().toISOString();
+    const r = db
+      .prepare(`
+        INSERT INTO download_clients
+          (name, protocol, implementation, host, port, use_ssl, url_base, username, password, api_key, category, download_dir, enabled, priority, remove_completed, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `)
+      .run(
+        d.name.trim(),
+        d.protocol,
+        d.implementation,
+        d.host.trim(),
+        d.port,
+        d.useSsl ? 1 : 0,
+        d.urlBase.trim(),
+        d.username.trim(),
+        d.password || '',
+        d.apiKey || '',
+        d.category.trim(),
+        d.downloadDir.trim(),
+        d.enabled ? 1 : 0,
+        d.priority,
+        d.removeCompleted ? 1 : 0,
+        now,
+        now
+      );
+    const created = db
+      .prepare('SELECT * FROM download_clients WHERE id = ?')
+      .get(Number(r.lastInsertRowid)) as Record<string, unknown>;
+    logHistory(
+      db,
+      'download_client_added',
+      `Added download client "${d.name.trim()}" (${d.implementation})`,
+      null
+    );
+    res.status(201).json(mapDownloadClient(created));
+  });
+
+  router.put('/download-clients/:id', (req, res) => {
+    const id = Number(req.params.id);
+    const existing = db.prepare('SELECT * FROM download_clients WHERE id = ?').get(id) as
+      | Record<string, unknown>
+      | undefined;
+    if (!existing) {
+      res.status(404).json({ error: 'Download client not found' });
+      return;
+    }
+    const parsed = downloadClientSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid download client payload', details: parsed.error.flatten() });
+      return;
+    }
+    const d = parsed.data;
+    const password = d.password === MASK ? String(existing.password || '') : d.password || '';
+    const apiKey = d.apiKey === MASK ? String(existing.api_key || '') : d.apiKey || '';
+    db.prepare(`
+      UPDATE download_clients
+      SET name = ?, protocol = ?, implementation = ?, host = ?, port = ?, use_ssl = ?, url_base = ?,
+          username = ?, password = ?, api_key = ?, category = ?, download_dir = ?, enabled = ?,
+          priority = ?, remove_completed = ?, updated_at = ?
+      WHERE id = ?
+    `).run(
+      d.name.trim(),
+      d.protocol,
+      d.implementation,
+      d.host.trim(),
+      d.port,
+      d.useSsl ? 1 : 0,
+      d.urlBase.trim(),
+      d.username.trim(),
+      password,
+      apiKey,
+      d.category.trim(),
+      d.downloadDir.trim(),
+      d.enabled ? 1 : 0,
+      d.priority,
+      d.removeCompleted ? 1 : 0,
+      new Date().toISOString(),
+      id
+    );
+    const updated = db
+      .prepare('SELECT * FROM download_clients WHERE id = ?')
+      .get(id) as Record<string, unknown>;
+    res.json(mapDownloadClient(updated));
+  });
+
+  router.delete('/download-clients/:id', (req, res) => {
+    const id = Number(req.params.id);
+    const existing = db.prepare('SELECT name FROM download_clients WHERE id = ?').get(id) as
+      | { name: string }
+      | undefined;
+    if (!existing) {
+      res.status(404).json({ error: 'Download client not found' });
+      return;
+    }
+    db.prepare('DELETE FROM download_clients WHERE id = ?').run(id);
+    logHistory(db, 'download_client_deleted', `Deleted download client "${existing.name}"`, null);
+    res.status(204).send();
+  });
+
+  router.post('/download-clients/:id/test', async (req, res) => {
+    const id = Number(req.params.id);
+    const row = db
+      .prepare('SELECT * FROM download_clients WHERE id = ?')
+      .get(id) as unknown as DownloadClientRow | undefined;
+    if (!row) {
+      res.status(404).json({ error: 'Download client not found' });
+      return;
+    }
+    const result = await testDownloadClient(rowToClientConfig(row), config);
+    const now = new Date().toISOString();
+    db.prepare(
+      'UPDATE download_clients SET last_tested_at = ?, last_test_ok = ?, last_test_message = ?, updated_at = ? WHERE id = ?'
+    ).run(now, result.ok ? 1 : 0, result.message, now, id);
+    res.json(result);
+  });
+
+  // Interactive Release Search & Grab
+  router.get('/games/:id/releases', async (req, res) => {
+    const id = Number(req.params.id);
+    const game = db
+      .prepare('SELECT id, title, quality_profile_id FROM games WHERE id = ?')
+      .get(id) as { id: number; title: string; quality_profile_id: number | null } | undefined;
+    if (!game) {
+      res.status(404).json({ error: 'Game not found' });
+      return;
+    }
+    const query = typeof req.query.q === 'string' && req.query.q.trim() ? req.query.q.trim() : game.title;
+    const result = await searchIndexers(db, query, { qualityProfileId: game.quality_profile_id });
+    res.json({ gameId: game.id, query, ...result });
+  });
+
+  const grabSchema = z.object({
+    gameId: z.number().int().positive().nullable().optional(),
+    indexerId: z.number().int().positive().nullable().optional(),
+    downloadClientId: z.number().int().positive().nullable().optional(),
+    title: z.string().min(1),
+    downloadUrl: z.string().min(1),
+    protocol: z.enum(['torrent', 'usenet', 'http']),
+    platform: z.string().optional(),
+    version: z.string().nullable().optional(),
+    sizeBytes: z.number().optional(),
+  });
+
+  router.post('/releases/grab', async (req, res) => {
+    const parsed = grabSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid grab payload', details: parsed.error.flatten() });
+      return;
+    }
+    const d = parsed.data;
+    let indexerClientId: number | null = null;
+    if (d.indexerId) {
+      const idxRow = db
+        .prepare('SELECT download_client_id FROM indexers WHERE id = ?')
+        .get(d.indexerId) as { download_client_id: number | null } | undefined;
+      indexerClientId = idxRow?.download_client_id ?? null;
+    }
+
+    const clientRow = selectDownloadClient(db, d.protocol, d.downloadClientId, indexerClientId);
+    if (!clientRow) {
+      res.status(400).json({
+        error: `No enabled download client found for protocol "${d.protocol}". Add one in Settings → Download Clients.`,
+      });
+      return;
+    }
+
+    try {
+      const clientCfg = rowToClientConfig(clientRow);
+      const grabRes = await sendToDownloadClient(clientCfg, config, {
+        title: d.title,
+        downloadUrl: d.downloadUrl,
+        protocol: d.protocol,
+      });
+
+      const meta = parseFilename(d.title);
+      const platform = d.platform || meta.platform;
+      const version = d.version ?? meta.version;
+      const now = new Date().toISOString();
+      const jobStatus = clientCfg.implementation === 'blackhole' ? 'queued' : 'downloading';
+
+      const jobInsert = db
+        .prepare(`
+          INSERT INTO queue_jobs
+            (game_id, provider_id, indexer_id, download_client_id, title, platform, version, status, progress, source_path, download_url, external_id, error_message, created_at, updated_at)
+          VALUES (?, NULL, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, NULL, ?, ?)
+        `)
+        .run(
+          d.gameId ?? null,
+          d.indexerId ?? null,
+          clientRow.id,
+          d.title,
+          platform,
+          version,
+          jobStatus,
+          grabRes.savedPath || null,
+          d.downloadUrl,
+          grabRes.externalId || null,
+          now,
+          now
+        );
+      const jobId = Number(jobInsert.lastInsertRowid);
+
+      logHistory(
+        db,
+        'release_grabbed',
+        `Grabbed "${d.title}" via ${clientRow.name}`,
+        d.gameId ?? null,
+        {
+          clientName: clientRow.name,
+          implementation: clientRow.implementation,
+          protocol: d.protocol,
+          externalId: grabRes.externalId,
+          savedPath: grabRes.savedPath,
+        }
+      );
+      broadcast('queue_updated', { jobId, status: jobStatus, progress: 0, title: d.title });
+
+      res.status(201).json({
+        ok: true,
+        jobId,
+        clientId: clientRow.id,
+        clientName: clientRow.name,
+        externalId: grabRes.externalId,
+        savedPath: grabRes.savedPath,
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to send release to download client';
+      res.status(502).json({ error: msg });
+    }
   });
 
   return router;

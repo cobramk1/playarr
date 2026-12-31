@@ -16,6 +16,9 @@ RUN npm run build
 
 # Stage 3: Minimal Production Runtime
 FROM node:24-alpine AS runtime
+LABEL org.opencontainers.image.source="https://github.com/cobramk1/playarr" \
+      org.opencontainers.image.description="Self-hosted Dockerized game library manager inspired by Sonarr and Radarr" \
+      org.opencontainers.image.licenses="MIT"
 RUN apk add --no-cache ca-certificates tzdata su-exec 7zip zstd curl
 
 WORKDIR /app

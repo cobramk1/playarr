@@ -2,13 +2,16 @@ import { useCallback, useEffect, useState } from 'react';
 import {
   ArrowLeft,
   CheckCircle2,
+  Download,
   Eye,
   EyeOff,
   FolderInput,
   Plus,
   RefreshCw,
+  Search,
   ShieldCheck,
   Trash2,
+  X,
   XCircle,
 } from 'lucide-react';
 import {
@@ -17,6 +20,7 @@ import {
   formatPlatform,
   type GameDetail,
   type QualityProfile,
+  type ReleaseCandidate,
 } from '../lib/api';
 import { PosterArtwork, StatusBadge } from '../components/PosterCard';
 
@@ -41,6 +45,11 @@ export function GameDetailPage({
   const [importPath, setImportPath] = useState('');
   const [addonTitle, setAddonTitle] = useState('');
   const [addonKind, setAddonKind] = useState<'dlc' | 'expansion' | 'extra'>('dlc');
+  const [releasesOpen, setReleasesOpen] = useState(false);
+  const [releasesLoading, setReleasesLoading] = useState(false);
+  const [releases, setReleases] = useState<ReleaseCandidate[]>([]);
+  const [indexerErrors, setIndexerErrors] = useState<Array<{ indexerId: number; name: string; error: string }>>([]);
+  const [grabbingGuid, setGrabbingGuid] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -146,6 +155,44 @@ export function GameDetailPage({
     load();
   };
 
+  const openReleaseSearch = async () => {
+    setReleasesOpen(true);
+    setReleasesLoading(true);
+    setReleases([]);
+    setIndexerErrors([]);
+    try {
+      const res = await api.searchGameReleases(game.id);
+      setReleases(res.releases);
+      setIndexerErrors(res.indexerErrors);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Release search failed', 'error');
+    } finally {
+      setReleasesLoading(false);
+    }
+  };
+
+  const handleGrab = async (rel: ReleaseCandidate) => {
+    setGrabbingGuid(rel.guid);
+    try {
+      const res = await api.grabRelease({
+        gameId: game.id,
+        indexerId: rel.indexerId,
+        downloadClientId: rel.downloadClientId,
+        title: rel.title,
+        downloadUrl: rel.downloadUrl,
+        protocol: rel.protocol,
+        platform: rel.platform,
+        version: rel.version,
+        sizeBytes: rel.sizeBytes,
+      });
+      onNotify(`Sent "${rel.title}" to ${res.clientName}`);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Failed to grab release', 'error');
+    } finally {
+      setGrabbingGuid(null);
+    }
+  };
+
   return (
     <div className="space-y-6">
       <button
@@ -175,6 +222,13 @@ export function GameDetailPage({
               </div>
             </div>
             <div className="flex flex-wrap gap-2">
+              <button
+                onClick={openReleaseSearch}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-sky-500"
+              >
+                <Search className="h-3.5 w-3.5" />
+                Search Releases
+              </button>
               <button
                 onClick={toggleMonitored}
                 className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium ${
@@ -408,6 +462,106 @@ export function GameDetailPage({
           </div>
         )}
       </div>
+
+      {releasesOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
+          <div className="flex max-h-[85vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-slate-700 bg-slate-900 shadow-2xl">
+            <div className="flex items-center justify-between border-b border-slate-800 px-5 py-4">
+              <div>
+                <h2 className="text-lg font-semibold text-white">
+                  Releases for {game.title}
+                </h2>
+                <p className="text-xs text-slate-400">
+                  Searched across all enabled indexers and scored by your quality profile
+                </p>
+              </div>
+              <button
+                onClick={() => setReleasesOpen(false)}
+                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            {indexerErrors.length > 0 && (
+              <div className="mx-5 mt-3 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
+                {indexerErrors.map((e) => `${e.name}: ${e.error}`).join(' · ')}
+              </div>
+            )}
+
+            <div className="flex-1 overflow-auto p-5">
+              {releasesLoading ? (
+                <div className="py-12 text-center text-sm text-slate-400">
+                  Searching enabled indexers...
+                </div>
+              ) : releases.length === 0 ? (
+                <div className="py-12 text-center text-sm text-slate-400">
+                  No releases found. Configure indexers under Settings → Indexers.
+                </div>
+              ) : (
+                <table className="w-full text-left text-xs">
+                  <thead className="border-b border-slate-800 text-[11px] uppercase text-slate-400">
+                    <tr>
+                      <th className="px-3 py-2">Release</th>
+                      <th className="px-3 py-2">Indexer</th>
+                      <th className="px-3 py-2">Platform / Format</th>
+                      <th className="px-3 py-2">Size</th>
+                      <th className="px-3 py-2">Peers</th>
+                      <th className="px-3 py-2">Score</th>
+                      <th className="px-3 py-2 text-right">Action</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-800/70">
+                    {releases.map((rel) => (
+                      <tr key={`${rel.indexerId}-${rel.guid}`} className="hover:bg-slate-800/40">
+                        <td className="px-3 py-2.5">
+                          <div className="font-medium text-white">{rel.title}</div>
+                          <div className="mt-0.5 text-[10px] uppercase text-slate-400">
+                            {rel.protocol}
+                            {rel.version ? ` · v${rel.version}` : ''}
+                            {rel.artifactType ? ` · ${rel.artifactType}` : ''}
+                          </div>
+                        </td>
+                        <td className="px-3 py-2.5 text-slate-300">{rel.indexerName}</td>
+                        <td className="px-3 py-2.5">
+                          <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-200">
+                            {formatPlatform(rel.platform)}
+                          </span>{' '}
+                          <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] uppercase text-sky-300">
+                            {rel.format}
+                          </span>
+                        </td>
+                        <td className="px-3 py-2.5 text-slate-300">
+                          {rel.sizeBytes > 0 ? formatBytes(rel.sizeBytes) : '—'}
+                        </td>
+                        <td className="px-3 py-2.5 text-slate-300">
+                          {rel.seeders !== null ? (
+                            <span className="text-emerald-400">{rel.seeders}</span>
+                          ) : (
+                            '—'
+                          )}
+                          {rel.peers !== null ? ` / ${rel.peers}` : ''}
+                        </td>
+                        <td className="px-3 py-2.5 font-mono text-sky-300">{rel.score}</td>
+                        <td className="px-3 py-2.5 text-right">
+                          <button
+                            onClick={() => handleGrab(rel)}
+                            disabled={grabbingGuid === rel.guid}
+                            className="inline-flex items-center gap-1 rounded-lg bg-sky-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-sky-500 disabled:opacity-50"
+                          >
+                            <Download className="h-3.5 w-3.5" />
+                            {grabbingGuid === rel.guid ? 'Sending...' : 'Grab'}
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -6,7 +6,9 @@ Playarr monitors your game library across PC and retro platforms, tracks base in
 
 ## Features
 
-- **Familiar *arr workflow**: Library grid/table view, Game Detail page, Calendar (`.ics` feed), Activity Queue & History, Wanted (Missing / Updates / Unverified), and Settings.
+- **Familiar *arr workflow**: Library grid/table view, Game Detail page, Calendar (`.ics` feed), Activity Queue & History, Wanted (Missing / Updates / Unverified), Settings, and Add Game lookup modal.
+- **Indexers & Download Clients**: Add Torznab (Prowlarr / Jackett), Newznab, RSS, or custom JSON API indexers, and send releases to qBittorrent, Transmission, SABnzbd, NZBGet, Aria2, or a Blackhole watch folder.
+- **Interactive Release Search & Grab**: Search enabled indexers directly from any game detail page, scored against the game's Quality Profile, and grab releases in one click.
 - **Zero-config SQLite database** (`node:sqlite` in WAL mode) — no separate database container required.
 - **Atomic hardlink imports**: Single `/data` mount lets Playarr move multi-GB installers and ROMs from `/data/downloads/watch` into `/data/library` instantly without copying.
 - **SHA-256 integrity verification**: Streams hashes on import and supports on-demand re-verification.
@@ -16,17 +18,40 @@ Playarr monitors your game library across PC and retro platforms, tracks base in
 - **Optional API key auth**: Protect `/api/v1/*` with `X-Api-Key` or `?apikey=` from Settings.
 - **LinuxServer.io-style `PUID`/`PGID` support**: Keeps host NAS permissions clean via `su-exec`.
 
-## Quick Start (Docker Compose)
+## Docker Repo Install (`ghcr.io/cobramk1/playarr`)
 
-1. Copy `.env.example` to `.env` and adjust `PUID`, `PGID`, `TZ`, or optional IGDB keys:
-   ```bash
-   cp .env.example .env
-   ```
-2. Build and start Playarr:
-   ```bash
-   docker compose up -d --build
-   ```
-3. Open **http://localhost:8787**.
+Multi-arch images (`linux/amd64` and `linux/arm64`) are published automatically to GitHub Container Registry:
+
+```bash
+docker pull ghcr.io/cobramk1/playarr:latest
+```
+
+### Option 1: Docker CLI
+
+```bash
+docker run -d \
+  --name playarr \
+  --restart unless-stopped \
+  -p 8787:8787 \
+  -e PUID=1000 \
+  -e PGID=1000 \
+  -e TZ=UTC \
+  -v $(pwd)/config:/config \
+  -v $(pwd)/data:/data \
+  ghcr.io/cobramk1/playarr:latest
+```
+
+### Option 2: Docker Compose
+
+```bash
+curl -fsSLO https://raw.githubusercontent.com/cobramk1/playarr/main/docker-compose.yml
+curl -fsSLO https://raw.githubusercontent.com/cobramk1/playarr/main/.env.example
+mv .env.example .env
+docker compose up -d
+# Open http://localhost:8787
+```
+
+To build from source instead, uncomment `# build: .` in `docker-compose.yml` and run `docker compose up -d --build`.
 
 ### Recommended Volume Layout
 
@@ -92,6 +117,13 @@ The end-to-end suite (`server/tests/e2e.mjs`) starts the compiled production ser
 | `POST /games/:id/scan` | Scan disk for artifacts |
 | `POST/PATCH/DELETE /games/:id/addons` | Manage DLCs/expansions/extras |
 | `GET/POST/PUT/DELETE /profiles` | Quality & Platform Profiles |
+| `GET/POST/PUT/DELETE /indexers` | Manage Torznab, Newznab, RSS, and JSON API indexers |
+| `POST /indexers/test`, `POST /indexers/:id/test` | Test indexer connectivity |
+| `GET /indexers/search?q=...` | Search enabled indexers directly |
+| `GET/POST/PUT/DELETE /download-clients` | Manage qBittorrent, Transmission, SABnzbd, NZBGet, Aria2, and Blackhole clients |
+| `POST /download-clients/test`, `POST /download-clients/:id/test` | Test download client connectivity |
+| `GET /games/:id/releases` | Interactive release search scored by quality profile |
+| `POST /releases/grab` | Send a release to the matching download client |
 | `GET/PUT /providers`, `POST /providers/:id/sync` | Providers & sync trigger |
 | `GET /queue`, `POST /queue/import`, `POST /queue/:id/retry`, `DELETE /queue/:id` | Activity queue & manual import |
 | `GET /wanted?tab=missing\|updates\|unverified` | Wanted items |

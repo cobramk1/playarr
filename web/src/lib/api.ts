@@ -128,6 +128,8 @@ export interface SystemStatus {
     artifacts: number;
     activeQueue: number;
     wantedTotal: number;
+    indexers?: number;
+    downloadClients?: number;
   };
   storage: {
     totalSizeBytes: number;
@@ -138,6 +140,75 @@ export interface SystemStatus {
     datsDir: string;
   };
   watchFilesPending: number;
+}
+
+export interface Indexer {
+  id: number;
+  name: string;
+  protocol: 'torrent' | 'usenet' | 'http';
+  implementation: 'torznab' | 'newznab' | 'rss' | 'json_api';
+  baseUrl: string;
+  apiKey: string;
+  hasApiKey: boolean;
+  categories: string;
+  enableRss: boolean;
+  enableSearch: boolean;
+  priority: number;
+  minimumSeeders: number;
+  downloadClientId: number | null;
+  tags: string[];
+  lastTestedAt: string | null;
+  lastTestOk: boolean | null;
+  lastTestMessage: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface DownloadClient {
+  id: number;
+  name: string;
+  protocol: 'torrent' | 'usenet' | 'http';
+  implementation: 'qbittorrent' | 'transmission' | 'sabnzbd' | 'nzbget' | 'aria2' | 'blackhole';
+  host: string;
+  port: number;
+  useSsl: boolean;
+  urlBase: string;
+  username: string;
+  password: string;
+  hasPassword: boolean;
+  apiKey: string;
+  hasApiKey: boolean;
+  category: string;
+  downloadDir: string;
+  enabled: boolean;
+  priority: number;
+  removeCompleted: boolean;
+  lastTestedAt: string | null;
+  lastTestOk: boolean | null;
+  lastTestMessage: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ReleaseCandidate {
+  guid: string;
+  title: string;
+  indexerId: number;
+  indexerName: string;
+  protocol: 'torrent' | 'usenet' | 'http';
+  downloadUrl: string;
+  infoUrl: string | null;
+  sizeBytes: number;
+  seeders: number | null;
+  peers: number | null;
+  publishDate: string | null;
+  platform: string;
+  version: string | null;
+  format: string;
+  artifactType: string;
+  region: string;
+  score: number;
+  downloadClientId: number | null;
 }
 
 export const ALL_PLATFORMS = ['win64', 'linux', 'macos', 'switch', 'ps2', 'ps1', 'snes', 'gba', 'nds'];
@@ -253,6 +324,49 @@ export const api = {
   getSettings: () => request<Record<string, unknown>>('/settings'),
   updateSettings: (payload: Record<string, unknown>) =>
     request<Record<string, unknown>>('/settings', { method: 'PUT', body: JSON.stringify(payload) }),
+  getIndexers: () => request<Indexer[]>('/indexers'),
+  createIndexer: (payload: Record<string, unknown>) =>
+    request<Indexer>('/indexers', { method: 'POST', body: JSON.stringify(payload) }),
+  updateIndexer: (id: number, payload: Record<string, unknown>) =>
+    request<Indexer>(`/indexers/${id}`, { method: 'PUT', body: JSON.stringify(payload) }),
+  deleteIndexer: (id: number) => request<void>(`/indexers/${id}`, { method: 'DELETE' }),
+  testIndexer: (payload: Record<string, unknown>) =>
+    request<{ ok: boolean; message: string; latencyMs: number }>('/indexers/test', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  testSavedIndexer: (id: number) =>
+    request<{ ok: boolean; message: string; latencyMs: number }>(`/indexers/${id}/test`, {
+      method: 'POST',
+    }),
+  getDownloadClients: () => request<DownloadClient[]>('/download-clients'),
+  createDownloadClient: (payload: Record<string, unknown>) =>
+    request<DownloadClient>('/download-clients', { method: 'POST', body: JSON.stringify(payload) }),
+  updateDownloadClient: (id: number, payload: Record<string, unknown>) =>
+    request<DownloadClient>(`/download-clients/${id}`, { method: 'PUT', body: JSON.stringify(payload) }),
+  deleteDownloadClient: (id: number) =>
+    request<void>(`/download-clients/${id}`, { method: 'DELETE' }),
+  testDownloadClient: (payload: Record<string, unknown>) =>
+    request<{ ok: boolean; message: string; version?: string }>('/download-clients/test', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  testSavedDownloadClient: (id: number) =>
+    request<{ ok: boolean; message: string; version?: string }>(`/download-clients/${id}/test`, {
+      method: 'POST',
+    }),
+  searchGameReleases: (gameId: number, q?: string) =>
+    request<{
+      gameId: number;
+      query: string;
+      releases: ReleaseCandidate[];
+      indexerErrors: Array<{ indexerId: number; name: string; error: string }>;
+    }>(`/games/${gameId}/releases${q ? `?q=${encodeURIComponent(q)}` : ''}`),
+  grabRelease: (payload: Record<string, unknown>) =>
+    request<{ ok: boolean; jobId: number; clientId: number; clientName: string; externalId: string | null; savedPath?: string }>(
+      '/releases/grab',
+      { method: 'POST', body: JSON.stringify(payload) }
+    ),
 };
 
 export interface WsEvent {
