@@ -93,6 +93,7 @@ async function main() {
       PLAYARR_CONFIG_DIR: configDir,
       PLAYARR_DATA_DIR: dataDir,
       PLAYARR_WEB_DIR: path.join(rootDir, 'web', 'dist'),
+      PLAYARR_OFFLINE_METADATA: 'true',
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -394,6 +395,30 @@ async function main() {
     assert.equal(declined.status, 'declined');
     assert.equal(declined.declineReason, 'Already owned on console');
     console.log('✓ Discover feed, request creation, approve (auto-add game), and decline');
+
+    // 14. Metadata details & steamAppId-only game request
+    const detailsRes = await fetch(`${baseUrl}/api/v1/metadata/details?slug=hollow-knight`);
+    assert.equal(detailsRes.status, 200);
+    const details = await detailsRes.json();
+    assert.equal(details.title, 'Hollow Knight');
+    assert.equal(details.steamAppId, 367520);
+
+    const steamReqRes = await fetch(`${baseUrl}/api/v1/requests`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        igdbId: null,
+        steamAppId: 1091500,
+        slug: 'cyberpunk-2077',
+        title: 'Cyberpunk 2077',
+        platforms: ['win64'],
+        requestedBy: 'Alex',
+      }),
+    });
+    assert.equal(steamReqRes.status, 201);
+    const steamReq = await steamReqRes.json();
+    assert.equal(steamReq.steamAppId, 1091500);
+    console.log('✓ GET /api/v1/metadata/details and steamAppId-only game request');
 
     console.log('\nAll Playarr E2E tests passed!');
   } catch (err) {

@@ -14,7 +14,7 @@ Playarr monitors your game library across PC and retro platforms, tracks base in
 - **Atomic hardlink imports**: Single `/data` mount lets Playarr move multi-GB installers and ROMs from `/data/downloads/watch` into `/data/library` instantly without copying.
 - **SHA-256 integrity verification**: Streams hashes on import and supports on-demand re-verification.
 - **Quality & Platform Profiles**: Prioritize platforms (`win64`, `linux`, `macos`, `ps2`, `switch`, `snes`, `ps1`, `gba`, `nds`), preferred formats (`gog`, `itch`, `chd`, `iso`, `rvz`, etc.), complete editions, and patch tracking.
-- **Metadata lookup**: Works out-of-the-box with a curated catalog of popular PC & retro games, and seamlessly upgrades to live **IGDB v4** search when `IGDB_CLIENT_ID` and `IGDB_CLIENT_SECRET` are provided.
+- **Metadata for Every Game (Zero Keys Required)**: Searches 100,000+ PC games via live **Steam Store** APIs, console/retro exclusives via **Wikipedia Video Games**, and live Steam charts (*Top Sellers*, *New & Trending*, *Coming Soon*, *Featured*) on the Discover page out of the box — and seamlessly upgrades to live **IGDB v4** when `IGDB_CLIENT_ID` and `IGDB_CLIENT_SECRET` are provided.
 - **Real-time WebSocket updates**: Live import queue progress, scan notifications, and verification events pushed to the browser via `/ws/events`.
 - **Optional API key auth**: Protect `/api/v1/*` with `X-Api-Key` or `?apikey=` from Settings.
 - **LinuxServer.io-style `PUID`/`PGID` support**: Keeps host NAS permissions clean via `su-exec`.
@@ -115,7 +115,8 @@ The end-to-end suite (`server/tests/e2e.mjs`) starts the compiled production ser
 | `GET/POST /requests` | List or submit game requests (supports auto-approve) |
 | `POST /requests/:id/approve` | Approve a request and add/monitor the game in Library |
 | `POST /requests/:id/decline`, `DELETE /requests/:id` | Decline or remove a request |
-| `GET /lookup?q=...` | Search IGDB v4 or built-in catalog |
+| `GET /lookup?q=...` | Search every game (live Steam + Wikipedia console/retro, or IGDB v4 when configured) |
+| `GET /metadata/details` | Hydrate full metadata (summary, developer, genres, rating, artwork) for a game |
 | `GET/POST /games` | List or add games |
 | `GET/PUT/DELETE /games/:id` | Manage a game |
 | `POST /games/:id/verify` | Re-hash all artifacts for a game |

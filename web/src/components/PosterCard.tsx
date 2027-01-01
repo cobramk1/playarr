@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Eye, EyeOff } from 'lucide-react';
 import { formatPlatform, type Game } from '../lib/api';
 
@@ -44,13 +44,22 @@ export function StatusBadge({ status }: { status: Game['status'] }) {
 export function PosterArtwork({
   title,
   coverUrl,
+  fallbackCoverUrl = null,
   className = '',
 }: {
   title: string;
   coverUrl: string | null;
+  fallbackCoverUrl?: string | null;
   className?: string;
 }) {
-  const [imgFailed, setImgFailed] = useState(false);
+  const [stage, setStage] = useState<'primary' | 'fallback' | 'monogram'>(
+    coverUrl ? 'primary' : fallbackCoverUrl ? 'fallback' : 'monogram'
+  );
+
+  useEffect(() => {
+    setStage(coverUrl ? 'primary' : fallbackCoverUrl ? 'fallback' : 'monogram');
+  }, [coverUrl, fallbackCoverUrl]);
+
   const grad = GRADIENTS[hashTitle(title) % GRADIENTS.length];
   const initials = title
     .split(/\s+/)
@@ -59,12 +68,23 @@ export function PosterArtwork({
     .map((w) => w[0]?.toUpperCase() || '')
     .join('');
 
-  if (coverUrl && !imgFailed) {
+  if (stage === 'primary' && coverUrl) {
     return (
       <img
         src={coverUrl}
         alt={title}
-        onError={() => setImgFailed(true)}
+        onError={() => setStage(fallbackCoverUrl ? 'fallback' : 'monogram')}
+        className={`h-full w-full object-cover ${className}`}
+      />
+    );
+  }
+
+  if (stage === 'fallback' && fallbackCoverUrl) {
+    return (
+      <img
+        src={fallbackCoverUrl}
+        alt={title}
+        onError={() => setStage('monogram')}
         className={`h-full w-full object-cover ${className}`}
       />
     );

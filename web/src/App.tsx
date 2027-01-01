@@ -205,7 +205,10 @@ export default function App() {
     setSearchOpen(false);
     setGlobalQuery('');
     const existing = games.find(
-      (g) => (item.igdbId && g.igdbId === item.igdbId) || g.slug === item.slug
+      (g) =>
+        (item.igdbId && g.igdbId === item.igdbId) ||
+        (item.steamAppId && g.steamAppId === item.steamAppId) ||
+        g.slug === item.slug
     );
     if (existing) {
       openGame(existing.id);
@@ -317,16 +320,31 @@ export default function App() {
                   <div className="space-y-1">
                     {searchResults.map((item) => {
                       const inLib = games.some(
-                        (g) => (item.igdbId && g.igdbId === item.igdbId) || g.slug === item.slug
+                        (g) =>
+                          (item.igdbId && g.igdbId === item.igdbId) ||
+                          (item.steamAppId && g.steamAppId === item.steamAppId) ||
+                          g.slug === item.slug
                       );
+                      const sourceLabel =
+                        item.source === 'igdb'
+                          ? 'IGDB'
+                          : item.source === 'steam'
+                            ? 'Steam'
+                            : item.source === 'wikipedia'
+                              ? 'Console'
+                              : '';
                       return (
                         <button
-                          key={item.igdbId}
+                          key={item.igdbId ?? item.steamAppId ?? item.slug}
                           onClick={() => handleSelectSearchResult(item)}
                           className="flex w-full items-center gap-3 rounded-xl p-2 text-left transition hover:bg-slate-800/80"
                         >
                           <div className="h-12 w-9 shrink-0 overflow-hidden rounded-md border border-white/10">
-                            <PosterArtwork title={item.title} coverUrl={item.coverUrl} />
+                            <PosterArtwork
+                              title={item.title}
+                              coverUrl={item.coverUrl}
+                              fallbackCoverUrl={item.fallbackCoverUrl}
+                            />
                           </div>
                           <div className="min-w-0 flex-1">
                             <div className="truncate text-sm font-semibold text-white">
@@ -334,7 +352,7 @@ export default function App() {
                             </div>
                             <div className="truncate text-[11px] text-slate-400">
                               {item.releaseDate ? `${item.releaseDate.slice(0, 4)} • ` : ''}
-                              {item.developer || item.genres[0] || 'Game'}
+                              {item.developer || item.genres[0] || sourceLabel || 'Game'}
                             </div>
                           </div>
                           <span
@@ -358,12 +376,12 @@ export default function App() {
           <div className="hidden items-center gap-2.5 sm:flex">
             <span
               className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium ${
-                status?.igdbMode === 'live'
+                status?.metadataMode === 'igdb'
                   ? 'bg-emerald-500/15 text-emerald-300 ring-1 ring-emerald-500/30'
-                  : 'bg-slate-800/90 text-slate-300'
+                  : 'bg-indigo-500/15 text-indigo-300 ring-1 ring-indigo-500/30'
               }`}
             >
-              {status?.igdbMode === 'live' ? 'IGDB Live' : 'Built-in Catalog'}
+              {status?.metadataMode === 'igdb' ? 'IGDB Live' : 'All Games Live'}
             </span>
             <span
               className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-medium ${
@@ -392,6 +410,7 @@ export default function App() {
             />
           ) : route === 'discover' ? (
             <DiscoverPage
+              games={games}
               refreshTick={refreshTick}
               onRequestGame={(item) => setRequestTarget(item)}
               onOpenGame={openGame}
@@ -446,9 +465,11 @@ export default function App() {
           onClose={() => setRequestTarget(null)}
           onSubmitted={(title, reqStatus) => {
             notify(
-              reqStatus === 'approved'
-                ? `Auto-approved "${title}" and added to library`
-                : `Requested "${title}"`
+              reqStatus === 'added'
+                ? `Added "${title}" directly to Library`
+                : reqStatus === 'approved'
+                  ? `Auto-approved "${title}" and added to library`
+                  : `Requested "${title}"`
             );
             refreshAll();
           }}

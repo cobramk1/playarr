@@ -19,7 +19,7 @@ export function AddGameModal({ profiles, onClose, onAdded }: AddGameModalProps) 
   const [mode, setMode] = useState<'search' | 'custom'>('search');
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<LookupGame[]>([]);
-  const [lookupMode, setLookupMode] = useState<'igdb' | 'catalog'>('catalog');
+  const [lookupMode, setLookupMode] = useState<'igdb' | 'live' | 'catalog'>('catalog');
   const [note, setNote] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -60,7 +60,8 @@ export function AddGameModal({ profiles, onClose, onAdded }: AddGameModalProps) 
     setError(null);
     try {
       await api.createGame({
-        igdbId: game.igdbId,
+        igdbId: game.igdbId ?? null,
+        steamAppId: game.steamAppId ?? null,
         slug: game.slug,
         title: game.title,
         releaseDate: game.releaseDate || null,
@@ -171,7 +172,12 @@ export function AddGameModal({ profiles, onClose, onAdded }: AddGameModalProps) 
           </label>
           {mode === 'search' && (
             <span className="ml-auto rounded-full bg-slate-800 px-2.5 py-0.5 text-[11px] text-slate-300">
-              Source: {lookupMode === 'igdb' ? 'Live IGDB v4' : 'Built-in Catalog'}
+              Source:{' '}
+              {lookupMode === 'igdb'
+                ? 'Live IGDB v4'
+                : lookupMode === 'live'
+                  ? 'Live Steam + Console'
+                  : 'Built-in Catalog'}
             </span>
           )}
         </div>
@@ -213,11 +219,15 @@ export function AddGameModal({ profiles, onClose, onAdded }: AddGameModalProps) 
                 <div className="space-y-3">
                   {results.map((game) => (
                     <div
-                      key={game.igdbId}
+                      key={game.igdbId ?? game.steamAppId ?? game.slug}
                       className="flex items-start gap-4 rounded-xl border border-slate-800 bg-slate-950/50 p-3 hover:border-slate-700"
                     >
                       <div className="h-24 w-16 shrink-0 overflow-hidden rounded-lg">
-                        <PosterArtwork title={game.title} coverUrl={game.coverUrl} />
+                        <PosterArtwork
+                          title={game.title}
+                          coverUrl={game.coverUrl}
+                          fallbackCoverUrl={game.fallbackCoverUrl}
+                        />
                       </div>
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-2">

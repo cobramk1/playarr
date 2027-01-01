@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { Send, Star, X } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { Plus, Send, Star, X } from 'lucide-react';
 import {
   api,
   formatPlatform,
@@ -21,6 +21,8 @@ export function RequestGameModal({
   onClose,
   onSubmitted,
 }: RequestGameModalProps) {
+  const [hydrated, setHydrated] = useState<LookupGame>(game);
+  const [hydrating, setHydrating] = useState(false);
   const [selectedPlatforms, setSelectedPlatforms] = useState<string[]>(
     game.platforms.length > 0 ? [...game.platforms] : ['win64']
   );
@@ -35,6 +37,36 @@ export function RequestGameModal({
   const [note, setNote] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setHydrated(game);
+    setSelectedPlatforms(game.platforms.length > 0 ? [...game.platforms] : ['win64']);
+    if ((game.steamAppId || game.igdbId) && (!game.summary || !game.developer)) {
+      let active = true;
+      setHydrating(true);
+      api
+        .getMetadataDetails({
+          steamAppId: game.steamAppId,
+          igdbId: game.igdbId,
+          slug: game.slug,
+          title: game.title,
+        })
+        .then((details) => {
+          if (!active) return;
+          setHydrated(details);
+          if (details.platforms.length > 0) setSelectedPlatforms(details.platforms);
+        })
+        .catch(() => {
+          // keep initial metadata
+        })
+        .finally(() => {
+          if (active) setHydrating(false);
+        });
+      return () => {
+        active = false;
+      };
+    }
+  }, [game]);
 
   const togglePlatform = (p: string) => {
     setSelectedPlatforms((prev) =>
@@ -53,26 +85,56 @@ export function RequestGameModal({
         // ignore storage errors
       }
       const created = await api.createRequest({
-        igdbId: game.igdbId,
-        slug: game.slug,
-        title: game.title,
-        releaseDate: game.releaseDate || null,
-        summary: game.summary,
-        developer: game.developer,
-        genres: game.genres,
-        platforms: game.platforms,
+        igdbId: hydrated.igdbId ?? null,
+        steamAppId: hydrated.steamAppId ?? null,
+        slug: hydrated.slug,
+        title: hydrated.title,
+        releaseDate: hydrated.releaseDate || null,
+        summary: hydrated.summary,
+        developer: hydrated.developer,
+        genres: hydrated.genres,
+        platforms: hydrated.platforms,
         requestedPlatforms: selectedPlatforms,
-        coverUrl: game.coverUrl,
-        heroUrl: game.heroUrl,
+        coverUrl: hydrated.coverUrl,
+        heroUrl: hydrated.heroUrl,
         qualityProfileId,
         requestedBy: requestedBy.trim() || 'Admin',
         note: note.trim(),
-        addons: game.addons,
+        addons: hydrated.addons,
       });
-      onSubmitted(game.title, created.status);
+      onSubmitted(hydrated.title, created.status);
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to submit request');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleDirectAdd = async () => {
+    setSubmitting(true);
+    setError(null);
+    try {
+      await api.createGame({
+        igdbId: hydrated.igdbId ?? null,
+        steamAppId: hydrated.steamAppId ?? null,
+        slug: hydrated.slug,
+        title: hydrated.title,
+        releaseDate: hydrated.releaseDate || null,
+        summary: hydrated.summary,
+        developer: hydrated.developer,
+        genres: hydrated.genres,
+        platforms: selectedPlatforms,
+        coverUrl: hydrated.coverUrl,
+        heroUrl: hydrated.heroUrl,
+        monitored: true,
+        qualityProfileId,
+        addons: hydrated.addons,
+      });
+      onSubmitted(hydrated.title, 'added');
+      onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to add game');
     } finally {
       setSubmitting(false);
     }
@@ -83,9 +145,9 @@ export function RequestGameModal({
       <div className="relative flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-indigo-500/30 bg-[#111827] shadow-2xl shadow-indigo-950/50">
         {/* Blurred Hero Header */}
         <div className="relative h-44 w-full overflow-hidden bg-slate-950">
-          {(game.heroUrl || game.coverUrl) && (
+          {(hydrated.heroUrl || hydrated.coverUrl) && (
             <img
-              src={game.heroUrl || game.coverUrl || ''}
+              src={hydrated.heroUrl || hydrated.coverUrl || ''}
               alt=""
               className="h-full w-full object-cover opacity-50 blur-[2px] scale-105"
             />
@@ -100,20 +162,24 @@ export function RequestGameModal({
 
           <div className="absolute bottom-4 left-5 right-5 flex items-end gap-4">
             <div className="h-28 w-20 shrink-0 overflow-hidden rounded-xl border border-white/15 shadow-xl">
-              <PosterArtwork title={game.title} coverUrl={game.coverUrl} />
+              <PosterArtwork
+                title={hydrated.title}
+                coverUrl={hydrated.coverUrl}
+                fallbackCoverUrl={hydrated.fallbackCoverUrl}
+              />
             </div>
             <div className="min-w-0 flex-1 pb-1">
               <div className="text-[11px] font-semibold uppercase tracking-wider text-indigo-400">
-                Request Game
+                Request Game {hydrated.source === 'steam' ? '• Steam' : hydrated.source === 'wikipedia' ? '• Console / Retro' : ''}
               </div>
-              <h2 className="truncate text-2xl font-bold text-white">{game.title}</h2>
+              <h2 className="truncate text-2xl font-bold text-white">{hydrated.title}</h2>
               <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-slate-300">
-                <span>{game.developer || 'Unknown developer'}</span>
-                {game.releaseDate && <span>• {game.releaseDate.slice(0, 4)}</span>}
-                {game.rating && (
+                <span>{hydrated.developer || (hydrating ? 'Loading details...' : 'Unknown developer')}</span>
+                {hydrated.releaseDate && <span>• {hydrated.releaseDate.slice(0, 4)}</span>}
+                {hydrated.rating && (
                   <span className="inline-flex items-center gap-1 rounded bg-amber-500/20 px-1.5 py-0.5 text-amber-300">
                     <Star className="h-3 w-3 fill-amber-300" />
-                    {game.rating}%
+                    {hydrated.rating}%
                   </span>
                 )}
               </div>
@@ -122,8 +188,8 @@ export function RequestGameModal({
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-4 overflow-y-auto p-5 text-sm">
-          {game.summary && (
-            <p className="line-clamp-3 text-xs leading-relaxed text-slate-300">{game.summary}</p>
+          {hydrated.summary && (
+            <p className="line-clamp-3 text-xs leading-relaxed text-slate-300">{hydrated.summary}</p>
           )}
 
           {error && (
@@ -137,7 +203,7 @@ export function RequestGameModal({
               Select Platforms
             </label>
             <div className="flex flex-wrap gap-2">
-              {game.platforms.map((p) => {
+              {hydrated.platforms.map((p) => {
                 const active = selectedPlatforms.includes(p);
                 return (
                   <button
@@ -200,13 +266,22 @@ export function RequestGameModal({
             />
           </div>
 
-          <div className="flex justify-end gap-2 border-t border-slate-800 pt-4">
+          <div className="flex flex-wrap justify-end gap-2 border-t border-slate-800 pt-4">
             <button
               type="button"
               onClick={onClose}
               className="rounded-lg border border-slate-700 px-4 py-2 text-xs font-medium text-slate-300 hover:bg-slate-800"
             >
               Cancel
+            </button>
+            <button
+              type="button"
+              onClick={handleDirectAdd}
+              disabled={submitting}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-600/20 px-4 py-2 text-xs font-semibold text-emerald-300 hover:bg-emerald-600/30 disabled:opacity-50"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              Add Directly
             </button>
             <button
               type="submit"

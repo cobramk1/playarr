@@ -29,6 +29,7 @@ export function DiscoverCard({ item, onAction, className = '' }: DiscoverCardPro
         <PosterArtwork
           title={item.title}
           coverUrl={item.coverUrl}
+          fallbackCoverUrl={item.fallbackCoverUrl}
           className="transition duration-300 group-hover:scale-105"
         />
 

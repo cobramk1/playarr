@@ -5,7 +5,13 @@ import { z } from 'zod';
 import type { AppConfig } from '../config.js';
 import { getSetting, getSettingsMap, logHistory, setSetting, type PlayarrDB } from '../db.js';
 import { broadcast } from '../events.js';
-import { getDiscoverFeed, isIgdbConfigured, lookupGames, slugify } from '../services/metadata.js';
+import {
+  getDiscoverFeed,
+  getGameMetadataDetails,
+  isIgdbConfigured,
+  lookupGames,
+  slugify,
+} from '../services/metadata.js';
 import {
   searchIndexers,
   testIndexer,
@@ -34,7 +40,8 @@ import {
 function mapGame(row: Record<string, unknown>) {
   return {
     id: row.id,
-    igdbId: row.igdb_id,
+    igdbId: row.igdb_id ?? null,
+    steamAppId: row.steam_app_id ?? null,
     slug: row.slug,
     title: row.title,
     releaseDate: row.release_date,
@@ -260,6 +267,7 @@ export function createApiRouter(db: PlayarrDB, config: AppConfig): Router {
       version: config.version,
       nodeVersion: process.version,
       igdbMode: isIgdbConfigured(db, config) ? 'live' : 'catalog',
+      metadataMode: isIgdbConfigured(db, config) ? 'igdb' : 'steam_live',
       counts: {
         games: gamesCount,
         missing: missingCount,
@@ -332,6 +340,7 @@ export function createApiRouter(db: PlayarrDB, config: AppConfig): Router {
 
   const createGameSchema = z.object({
     igdbId: z.number().int().positive().nullable().optional(),
+    steamAppId: z.number().int().positive().nullable().optional(),
     title: z.string().min(1).max(200),
     slug: z.string().optional(),
     releaseDate: z.string().nullable().optional(),
@@ -370,11 +379,12 @@ export function createApiRouter(db: PlayarrDB, config: AppConfig): Router {
       const result = db
         .prepare(`
           INSERT INTO games
-            (igdb_id, slug, title, release_date, summary, developer, genres_json, platforms_json, cover_url, hero_url, monitored, status, quality_profile_id, root_folder, latest_known_version, created_at, updated_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'missing', ?, ?, ?, ?, ?)
+            (igdb_id, steam_app_id, slug, title, release_date, summary, developer, genres_json, platforms_json, cover_url, hero_url, monitored, status, quality_profile_id, root_folder, latest_known_version, created_at, updated_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'missing', ?, ?, ?, ?, ?)
         `)
         .run(
           data.igdbId ?? null,
+          data.steamAppId ?? null,
           data.slug || slugify(data.title),
           data.title.trim(),
           data.releaseDate ?? null,
@@ -1433,6 +1443,7 @@ export function createApiRouter(db: PlayarrDB, config: AppConfig): Router {
     return {
       id: row.id,
       igdbId: row.igdb_id ?? null,
+      steamAppId: row.steam_app_id ?? null,
       slug: row.slug,
       title: row.title,
       releaseDate: row.release_date || null,
@@ -1456,12 +1467,18 @@ export function createApiRouter(db: PlayarrDB, config: AppConfig): Router {
 
   function ensureGameForRequest(reqRow: Record<string, unknown>): { gameId: number; status: string } {
     const igdbId = (reqRow.igdb_id as number | null) ?? null;
+    const steamAppId = (reqRow.steam_app_id as number | null) ?? null;
     const slug = String(reqRow.slug || slugify(String(reqRow.title)));
     let existing: { id: number; status: string } | undefined;
     if (igdbId !== null) {
       existing = db
         .prepare('SELECT id, status FROM games WHERE igdb_id = ?')
         .get(igdbId) as { id: number; status: string } | undefined;
+    }
+    if (!existing && steamAppId !== null) {
+      existing = db
+        .prepare('SELECT id, status FROM games WHERE steam_app_id = ?')
+        .get(steamAppId) as { id: number; status: string } | undefined;
     }
     if (!existing) {
       existing = db
@@ -1487,11 +1504,12 @@ export function createApiRouter(db: PlayarrDB, config: AppConfig): Router {
     const resInsert = db
       .prepare(`
         INSERT INTO games
-          (igdb_id, slug, title, release_date, summary, developer, genres_json, platforms_json, cover_url, hero_url, monitored, status, quality_profile_id, root_folder, latest_known_version, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 'missing', ?, ?, NULL, ?, ?)
+          (igdb_id, steam_app_id, slug, title, release_date, summary, developer, genres_json, platforms_json, cover_url, hero_url, monitored, status, quality_profile_id, root_folder, latest_known_version, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 'missing', ?, ?, NULL, ?, ?)
       `)
       .run(
         igdbId,
+        steamAppId,
         slug,
         String(reqRow.title),
         (reqRow.release_date as string | null) ?? null,
@@ -1513,8 +1531,27 @@ export function createApiRouter(db: PlayarrDB, config: AppConfig): Router {
     return { gameId, status: 'missing' };
   }
 
-  router.get('/discover', (_req, res) => {
-    res.json(getDiscoverFeed(db, config));
+  router.get('/discover', async (_req, res) => {
+    const feed = await getDiscoverFeed(db, config);
+    res.json(feed);
+  });
+
+  router.get('/metadata/details', async (req, res) => {
+    const steamAppId = req.query.steamAppId ? Number(req.query.steamAppId) : null;
+    const igdbId = req.query.igdbId ? Number(req.query.igdbId) : null;
+    const slug = typeof req.query.slug === 'string' ? req.query.slug : undefined;
+    const title = typeof req.query.title === 'string' ? req.query.title : undefined;
+    const details = await getGameMetadataDetails(db, config, {
+      steamAppId: steamAppId && Number.isFinite(steamAppId) ? steamAppId : null,
+      igdbId: igdbId && Number.isFinite(igdbId) ? igdbId : null,
+      slug,
+      title,
+    });
+    if (!details) {
+      res.status(404).json({ error: 'Metadata details not found' });
+      return;
+    }
+    res.json(details);
   });
 
   router.get('/requests', (req, res) => {
@@ -1532,6 +1569,7 @@ export function createApiRouter(db: PlayarrDB, config: AppConfig): Router {
 
   const createRequestSchema = z.object({
     igdbId: z.number().int().positive().nullable().optional(),
+    steamAppId: z.number().int().positive().nullable().optional(),
     slug: z.string().optional(),
     title: z.string().min(1).max(200),
     releaseDate: z.string().nullable().optional(),
@@ -1564,27 +1602,27 @@ export function createApiRouter(db: PlayarrDB, config: AppConfig): Router {
     const d = parsed.data;
     const slug = d.slug || slugify(d.title);
 
-    // Prevent duplicate active requests
-    const dup = d.igdbId
-      ? (db
-          .prepare("SELECT id, status FROM game_requests WHERE (igdb_id = ? OR slug = ?) AND status IN ('pending', 'approved')")
-          .get(d.igdbId, slug) as { id: number; status: string } | undefined)
-      : (db
-          .prepare("SELECT id, status FROM game_requests WHERE slug = ? AND status IN ('pending', 'approved')")
-          .get(slug) as { id: number; status: string } | undefined);
+    // Prevent duplicate active requests (match by igdbId, steamAppId, or slug)
+    const dup = (db
+      .prepare(
+        "SELECT id, status FROM game_requests WHERE status IN ('pending', 'approved') AND ((? IS NOT NULL AND igdb_id = ?) OR (? IS NOT NULL AND steam_app_id = ?) OR slug = ?) LIMIT 1"
+      )
+      .get(d.igdbId ?? null, d.igdbId ?? null, d.steamAppId ?? null, d.steamAppId ?? null, slug) as
+      | { id: number; status: string }
+      | undefined);
     if (dup) {
       res.status(409).json({ error: `A ${dup.status} request already exists for "${d.title}"` });
       return;
     }
 
     // Check if already available in library
-    const existingGame = d.igdbId
-      ? (db.prepare('SELECT id, status FROM games WHERE igdb_id = ? OR slug = ?').get(d.igdbId, slug) as
-          | { id: number; status: string }
-          | undefined)
-      : (db.prepare('SELECT id, status FROM games WHERE slug = ?').get(slug) as
-          | { id: number; status: string }
-          | undefined);
+    const existingGame = db
+      .prepare(
+        'SELECT id, status FROM games WHERE (? IS NOT NULL AND igdb_id = ?) OR (? IS NOT NULL AND steam_app_id = ?) OR slug = ? LIMIT 1'
+      )
+      .get(d.igdbId ?? null, d.igdbId ?? null, d.steamAppId ?? null, d.steamAppId ?? null, slug) as
+      | { id: number; status: string }
+      | undefined;
     if (existingGame && existingGame.status === 'available') {
       res.status(409).json({ error: `"${d.title}" is already available in your library` });
       return;
@@ -1604,11 +1642,12 @@ export function createApiRouter(db: PlayarrDB, config: AppConfig): Router {
     const insertRes = db
       .prepare(`
         INSERT INTO game_requests
-          (igdb_id, slug, title, release_date, summary, developer, genres_json, platforms_json, requested_platforms_json, cover_url, hero_url, quality_profile_id, requested_by, note, status, decline_reason, game_id, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', NULL, ?, ?, ?)
+          (igdb_id, steam_app_id, slug, title, release_date, summary, developer, genres_json, platforms_json, requested_platforms_json, cover_url, hero_url, quality_profile_id, requested_by, note, status, decline_reason, game_id, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', NULL, ?, ?, ?)
       `)
       .run(
         d.igdbId ?? null,
+        d.steamAppId ?? null,
         slug,
         d.title.trim(),
         d.releaseDate ?? null,

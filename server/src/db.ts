@@ -188,8 +188,26 @@ export function initDatabase(config: AppConfig): PlayarrDB {
   `);
 
   migrateQueueJobsColumns(db);
+  migrateMetadataColumns(db);
   seedDefaults(db, config);
   return db;
+}
+
+function migrateMetadataColumns(db: PlayarrDB): void {
+  const gameCols = db.prepare('PRAGMA table_info(games)').all() as Array<{ name: string }>;
+  const existingGameCols = new Set(gameCols.map((c) => c.name));
+  if (!existingGameCols.has('steam_app_id')) {
+    db.exec('ALTER TABLE games ADD COLUMN steam_app_id INTEGER;');
+  }
+  db.exec(
+    'CREATE UNIQUE INDEX IF NOT EXISTS idx_games_steam_app_id ON games(steam_app_id) WHERE steam_app_id IS NOT NULL;'
+  );
+
+  const reqCols = db.prepare('PRAGMA table_info(game_requests)').all() as Array<{ name: string }>;
+  const existingReqCols = new Set(reqCols.map((c) => c.name));
+  if (!existingReqCols.has('steam_app_id')) {
+    db.exec('ALTER TABLE game_requests ADD COLUMN steam_app_id INTEGER;');
+  }
 }
 
 function migrateQueueJobsColumns(db: PlayarrDB): void {

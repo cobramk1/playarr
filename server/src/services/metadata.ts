@@ -1,8 +1,11 @@
 import type { AppConfig } from '../config.js';
 import { getSetting, type PlayarrDB } from '../db.js';
 
+export type MetadataSource = 'igdb' | 'steam' | 'wikipedia' | 'catalog';
+
 export interface LookupGame {
-  igdbId: number;
+  igdbId: number | null;
+  steamAppId?: number | null;
   slug: string;
   title: string;
   releaseDate: string;
@@ -11,11 +14,12 @@ export interface LookupGame {
   genres: string[];
   platforms: string[];
   coverUrl: string | null;
+  fallbackCoverUrl?: string | null;
   heroUrl: string | null;
   rating?: number;
-  steamAppId?: number;
+  priceText?: string | null;
   addons: Array<{ kind: 'dlc' | 'expansion' | 'extra'; title: string }>;
-  source: 'igdb' | 'catalog';
+  source: MetadataSource;
 }
 
 export interface DiscoverItem extends LookupGame {
@@ -34,7 +38,7 @@ export interface DiscoverSection {
 }
 
 export interface DiscoverFeed {
-  mode: 'igdb' | 'catalog';
+  mode: 'igdb' | 'live' | 'catalog';
   featured: DiscoverItem[];
   sections: DiscoverSection[];
   genres: Array<{ name: string; count: number }>;
@@ -42,8 +46,14 @@ export interface DiscoverFeed {
 
 const steamCover = (appId: number) =>
   `https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/${appId}/library_600x900_2x.jpg`;
+const steamHeader = (appId: number) =>
+  `https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/${appId}/header.jpg`;
 const steamHero = (appId: number) =>
   `https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/${appId}/library_hero.jpg`;
+
+function isOfflineMode(): boolean {
+  return process.env.PLAYARR_OFFLINE_METADATA === 'true';
+}
 
 const BUILTIN_CATALOG: Omit<LookupGame, 'source'>[] = [
   {
@@ -58,6 +68,7 @@ const BUILTIN_CATALOG: Omit<LookupGame, 'source'>[] = [
     steamAppId: 367520,
     rating: 96,
     coverUrl: steamCover(367520),
+    fallbackCoverUrl: steamHeader(367520),
     heroUrl: steamHero(367520),
     addons: [
       { kind: 'dlc', title: 'Hidden Dreams' },
@@ -78,6 +89,7 @@ const BUILTIN_CATALOG: Omit<LookupGame, 'source'>[] = [
     steamAppId: 1145360,
     rating: 95,
     coverUrl: steamCover(1145360),
+    fallbackCoverUrl: steamHeader(1145360),
     heroUrl: steamHero(1145360),
     addons: [{ kind: 'extra', title: 'Original Soundtrack' }],
   },
@@ -93,6 +105,7 @@ const BUILTIN_CATALOG: Omit<LookupGame, 'source'>[] = [
     steamAppId: 1145350,
     rating: 95,
     coverUrl: steamCover(1145350),
+    fallbackCoverUrl: steamHeader(1145350),
     heroUrl: steamHero(1145350),
     addons: [],
   },
@@ -108,6 +121,7 @@ const BUILTIN_CATALOG: Omit<LookupGame, 'source'>[] = [
     steamAppId: 413150,
     rating: 98,
     coverUrl: steamCover(413150),
+    fallbackCoverUrl: steamHeader(413150),
     heroUrl: steamHero(413150),
     addons: [{ kind: 'extra', title: 'Original Soundtrack' }],
   },
@@ -123,6 +137,7 @@ const BUILTIN_CATALOG: Omit<LookupGame, 'source'>[] = [
     steamAppId: 1086940,
     rating: 96,
     coverUrl: steamCover(1086940),
+    fallbackCoverUrl: steamHeader(1086940),
     heroUrl: steamHero(1086940),
     addons: [{ kind: 'dlc', title: 'Digital Deluxe Pack' }],
   },
@@ -138,6 +153,7 @@ const BUILTIN_CATALOG: Omit<LookupGame, 'source'>[] = [
     steamAppId: 1091500,
     rating: 89,
     coverUrl: steamCover(1091500),
+    fallbackCoverUrl: steamHeader(1091500),
     heroUrl: steamHero(1091500),
     addons: [{ kind: 'expansion', title: 'Phantom Liberty' }],
   },
@@ -153,6 +169,7 @@ const BUILTIN_CATALOG: Omit<LookupGame, 'source'>[] = [
     steamAppId: 504230,
     rating: 97,
     coverUrl: steamCover(504230),
+    fallbackCoverUrl: steamHeader(504230),
     heroUrl: steamHero(504230),
     addons: [{ kind: 'dlc', title: 'Farewell (Chapter 9)' }],
   },
@@ -168,6 +185,7 @@ const BUILTIN_CATALOG: Omit<LookupGame, 'source'>[] = [
     steamAppId: 632470,
     rating: 94,
     coverUrl: steamCover(632470),
+    fallbackCoverUrl: steamHeader(632470),
     heroUrl: steamHero(632470),
     addons: [{ kind: 'extra', title: 'The Final Cut Artbook & OST' }],
   },
@@ -183,6 +201,7 @@ const BUILTIN_CATALOG: Omit<LookupGame, 'source'>[] = [
     steamAppId: 427520,
     rating: 97,
     coverUrl: steamCover(427520),
+    fallbackCoverUrl: steamHeader(427520),
     heroUrl: steamHero(427520),
     addons: [{ kind: 'expansion', title: 'Space Age' }],
   },
@@ -198,6 +217,7 @@ const BUILTIN_CATALOG: Omit<LookupGame, 'source'>[] = [
     steamAppId: 1245620,
     rating: 95,
     coverUrl: steamCover(1245620),
+    fallbackCoverUrl: steamHeader(1245620),
     heroUrl: steamHero(1245620),
     addons: [{ kind: 'expansion', title: 'Shadow of the Erdtree' }],
   },
@@ -213,6 +233,7 @@ const BUILTIN_CATALOG: Omit<LookupGame, 'source'>[] = [
     steamAppId: 292030,
     rating: 96,
     coverUrl: steamCover(292030),
+    fallbackCoverUrl: steamHeader(292030),
     heroUrl: steamHero(292030),
     addons: [
       { kind: 'expansion', title: 'Hearts of Stone' },
@@ -231,6 +252,7 @@ const BUILTIN_CATALOG: Omit<LookupGame, 'source'>[] = [
     steamAppId: 105600,
     rating: 97,
     coverUrl: steamCover(105600),
+    fallbackCoverUrl: steamHeader(105600),
     heroUrl: steamHero(105600),
     addons: [{ kind: 'extra', title: 'Official Soundtrack' }],
   },
@@ -246,6 +268,7 @@ const BUILTIN_CATALOG: Omit<LookupGame, 'source'>[] = [
     steamAppId: 264710,
     rating: 96,
     coverUrl: steamCover(264710),
+    fallbackCoverUrl: steamHeader(264710),
     heroUrl: steamHero(264710),
     addons: [],
   },
@@ -261,6 +284,7 @@ const BUILTIN_CATALOG: Omit<LookupGame, 'source'>[] = [
     steamAppId: 588650,
     rating: 95,
     coverUrl: steamCover(588650),
+    fallbackCoverUrl: steamHeader(588650),
     heroUrl: steamHero(588650),
     addons: [
       { kind: 'dlc', title: 'The Bad Seed' },
@@ -281,6 +305,7 @@ const BUILTIN_CATALOG: Omit<LookupGame, 'source'>[] = [
     steamAppId: 646570,
     rating: 97,
     coverUrl: steamCover(646570),
+    fallbackCoverUrl: steamHeader(646570),
     heroUrl: steamHero(646570),
     addons: [],
   },
@@ -296,6 +321,7 @@ const BUILTIN_CATALOG: Omit<LookupGame, 'source'>[] = [
     steamAppId: 294100,
     rating: 97,
     coverUrl: steamCover(294100),
+    fallbackCoverUrl: steamHeader(294100),
     heroUrl: steamHero(294100),
     addons: [
       { kind: 'expansion', title: 'Royalty' },
@@ -316,6 +342,7 @@ const BUILTIN_CATALOG: Omit<LookupGame, 'source'>[] = [
     steamAppId: 2379780,
     rating: 97,
     coverUrl: steamCover(2379780),
+    fallbackCoverUrl: steamHeader(2379780),
     heroUrl: steamHero(2379780),
     addons: [],
   },
@@ -331,6 +358,7 @@ const BUILTIN_CATALOG: Omit<LookupGame, 'source'>[] = [
     steamAppId: 753640,
     rating: 95,
     coverUrl: steamCover(753640),
+    fallbackCoverUrl: steamHeader(753640),
     heroUrl: steamHero(753640),
     addons: [{ kind: 'expansion', title: 'Echoes of the Eye' }],
   },
@@ -346,6 +374,7 @@ const BUILTIN_CATALOG: Omit<LookupGame, 'source'>[] = [
     steamAppId: 620,
     rating: 98,
     coverUrl: steamCover(620),
+    fallbackCoverUrl: steamHeader(620),
     heroUrl: steamHero(620),
     addons: [{ kind: 'dlc', title: 'Peer Review' }],
   },
@@ -361,6 +390,7 @@ const BUILTIN_CATALOG: Omit<LookupGame, 'source'>[] = [
     steamAppId: 220,
     rating: 97,
     coverUrl: steamCover(220),
+    fallbackCoverUrl: steamHeader(220),
     heroUrl: steamHero(220),
     addons: [
       { kind: 'expansion', title: 'Episode One' },
@@ -379,6 +409,7 @@ const BUILTIN_CATALOG: Omit<LookupGame, 'source'>[] = [
     steamAppId: 613830,
     rating: 96,
     coverUrl: steamCover(613830),
+    fallbackCoverUrl: steamHeader(613830),
     heroUrl: steamHero(613830),
     addons: [],
   },
@@ -422,6 +453,7 @@ const BUILTIN_CATALOG: Omit<LookupGame, 'source'>[] = [
     steamAppId: 1030300,
     rating: 96,
     coverUrl: steamCover(1030300),
+    fallbackCoverUrl: steamHeader(1030300),
     heroUrl: steamHero(1030300),
     addons: [],
   },
@@ -437,6 +469,7 @@ const BUILTIN_CATALOG: Omit<LookupGame, 'source'>[] = [
     steamAppId: 548430,
     rating: 97,
     coverUrl: steamCover(548430),
+    fallbackCoverUrl: steamHeader(548430),
     heroUrl: steamHero(548430),
     addons: [],
   },
@@ -452,12 +485,19 @@ const BUILTIN_CATALOG: Omit<LookupGame, 'source'>[] = [
     steamAppId: 2868840,
     rating: 92,
     coverUrl: steamCover(2868840),
+    fallbackCoverUrl: steamHeader(2868840),
     heroUrl: steamHero(2868840),
     addons: [],
   },
 ];
 
+// Simple in-memory TTL caches
+const searchCache = new Map<string, { expiresAt: number; results: LookupGame[] }>();
+const detailsCache = new Map<string, { expiresAt: number; data: LookupGame | null }>();
+let featuredCache: { expiresAt: number; raw: SteamFeaturedResponse } | null = null;
 let cachedToken: { token: string; expiresAt: number; clientId: string } | null = null;
+
+const HARDWARE_REGEX = /\b(steam deck|steam frame|steam controller|valve index|vr headset|soundtrack|artbook)\b/i;
 
 function mapIgdbPlatform(name: string): string {
   const lower = name.toLowerCase();
@@ -471,6 +511,41 @@ function mapIgdbPlatform(name: string): string {
   if (lower.includes('game boy advance') || lower === 'gba') return 'gba';
   if (lower.includes('nintendo ds') || lower === 'nds') return 'nds';
   return 'win64';
+}
+
+function inferPlatformsFromText(text: string): string[] {
+  const out = new Set<string>();
+  const lower = text.toLowerCase();
+  if (lower.includes('windows') || lower.includes('microsoft') || lower.includes('pc')) out.add('win64');
+  if (lower.includes('linux')) out.add('linux');
+  if (lower.includes('macos') || lower.includes('mac os')) out.add('macos');
+  if (lower.includes('nintendo switch') || /\bswitch\b/.test(lower)) out.add('switch');
+  if (lower.includes('playstation 2') || /\bps2\b/.test(lower)) out.add('ps2');
+  else if (lower.includes('playstation') && !lower.includes('playstation 3') && !lower.includes('playstation 4') && !lower.includes('playstation 5')) {
+    out.add('ps1');
+  }
+  if (lower.includes('super nintendo') || /\bsnes\b/.test(lower)) out.add('snes');
+  if (lower.includes('game boy advance') || /\bgba\b/.test(lower)) out.add('gba');
+  if (lower.includes('nintendo ds')) out.add('nds');
+  if (out.size === 0) out.add('win64');
+  return Array.from(out);
+}
+
+function parseSteamDate(dateStr: string | undefined): string {
+  if (!dateStr) return '';
+  const parsed = Date.parse(dateStr);
+  if (!Number.isNaN(parsed)) {
+    return new Date(parsed).toISOString().slice(0, 10);
+  }
+  const year = dateStr.match(/\b(19|20)\d{2}\b/)?.[0];
+  return year ? `${year}-01-01` : '';
+}
+
+function formatCents(finalCents: number | undefined, currency: string | undefined): string | null {
+  if (finalCents === undefined || finalCents === null) return null;
+  if (finalCents === 0) return 'Free';
+  const symbol = currency === 'EUR' ? '€' : currency === 'GBP' ? '£' : '$';
+  return `${symbol}${(finalCents / 100).toFixed(2)}`;
 }
 
 export function getIgdbCredentials(db: PlayarrDB, config: AppConfig): { clientId: string; clientSecret: string } {
@@ -488,16 +563,12 @@ async function getIgdbAccessToken(clientId: string, clientSecret: string): Promi
   if (cachedToken && cachedToken.clientId === clientId && cachedToken.expiresAt > Date.now() + 60_000) {
     return cachedToken.token;
   }
-
   const url = new URL('https://id.twitch.tv/oauth2/token');
   url.searchParams.set('client_id', clientId);
   url.searchParams.set('client_secret', clientSecret);
   url.searchParams.set('grant_type', 'client_credentials');
-
   const res = await fetch(url, { method: 'POST', signal: AbortSignal.timeout(8000) });
-  if (!res.ok) {
-    throw new Error(`Twitch OAuth failed with HTTP ${res.status}`);
-  }
+  if (!res.ok) throw new Error(`Twitch OAuth failed with HTTP ${res.status}`);
   const data = (await res.json()) as { access_token: string; expires_in: number };
   cachedToken = {
     token: data.access_token,
@@ -505,6 +576,143 @@ async function getIgdbAccessToken(clientId: string, clientSecret: string): Promi
     expiresAt: Date.now() + Math.max(60, data.expires_in) * 1000,
   };
   return cachedToken.token;
+}
+
+export function slugify(text: string): string {
+  return (
+    text
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '') || 'game'
+  );
+}
+
+function searchBuiltinCatalog(query: string): LookupGame[] {
+  const q = query.toLowerCase();
+  const filtered = q
+    ? BUILTIN_CATALOG.filter(
+        (g) =>
+          g.title.toLowerCase().includes(q) ||
+          g.developer.toLowerCase().includes(q) ||
+          g.genres.some((genre) => genre.toLowerCase().includes(q)) ||
+          g.platforms.some((p) => p.toLowerCase().includes(q))
+      )
+    : BUILTIN_CATALOG;
+  return filtered.map((g) => ({ ...g, source: 'catalog' as const }));
+}
+
+interface SteamSearchResponse {
+  total: number;
+  items?: Array<{
+    type: string;
+    name: string;
+    id: number;
+    tiny_image?: string;
+    metascore?: string;
+    price?: { currency?: string; final?: number };
+    platforms?: { windows?: boolean; mac?: boolean; linux?: boolean };
+  }>;
+}
+
+async function searchSteamStore(query: string): Promise<LookupGame[]> {
+  const url = `https://store.steampowered.com/api/storesearch/?term=${encodeURIComponent(query)}&l=english&cc=US`;
+  const res = await fetch(url, {
+    headers: { 'User-Agent': 'Playarr/1.0' },
+    signal: AbortSignal.timeout(6000),
+  });
+  if (!res.ok) throw new Error(`Steam search HTTP ${res.status}`);
+  const data = (await res.json()) as SteamSearchResponse;
+  const items = (data.items || []).filter(
+    (item) => item.type === 'app' && item.id && item.name && !HARDWARE_REGEX.test(item.name)
+  );
+  return items.slice(0, 15).map((item) => {
+    const platforms: string[] = [];
+    if (item.platforms?.windows !== false) platforms.push('win64');
+    if (item.platforms?.linux) platforms.push('linux');
+    if (item.platforms?.mac) platforms.push('macos');
+    const score = item.metascore ? Number.parseInt(item.metascore, 10) : NaN;
+    return {
+      igdbId: null,
+      steamAppId: item.id,
+      slug: slugify(item.name),
+      title: item.name,
+      releaseDate: '',
+      summary: '',
+      developer: '',
+      genres: [],
+      platforms: platforms.length > 0 ? platforms : ['win64'],
+      coverUrl: steamCover(item.id),
+      fallbackCoverUrl: item.tiny_image ? steamHeader(item.id) : null,
+      heroUrl: steamHero(item.id),
+      rating: Number.isFinite(score) && score > 0 ? score : undefined,
+      priceText: formatCents(item.price?.final, item.price?.currency),
+      addons: [],
+      source: 'steam',
+    };
+  });
+}
+
+interface WikiResponse {
+  query?: {
+    pages?: Record<
+      string,
+      {
+        pageid: number;
+        title: string;
+        description?: string;
+        extract?: string;
+        thumbnail?: { source: string };
+      }
+    >;
+  };
+}
+
+async function searchWikipediaGames(query: string): Promise<LookupGame[]> {
+  const url =
+    'https://en.wikipedia.org/w/api.php?action=query&generator=search&gsrsearch=' +
+    encodeURIComponent(`${query} video game`) +
+    '&gsrlimit=8&prop=pageimages|extracts|description&exintro=1&explaintext=1&exsentences=2&pithumbsize=500&format=json&origin=*';
+  const res = await fetch(url, {
+    headers: { 'User-Agent': 'Playarr/1.0 (self-hosted game manager)' },
+    signal: AbortSignal.timeout(6000),
+  });
+  if (!res.ok) throw new Error(`Wikipedia HTTP ${res.status}`);
+  const data = (await res.json()) as WikiResponse;
+  const pages = Object.values(data.query?.pages || {});
+
+  const out: LookupGame[] = [];
+  for (const page of pages) {
+    if (!page.title || /^(List of |Category:|Template:)/i.test(page.title)) continue;
+    const desc = (page.description || '').toLowerCase();
+    const extract = (page.extract || '').trim();
+    const combined = `${desc} ${extract.toLowerCase()}`;
+    const looksLikeGame =
+      desc.includes('video game') ||
+      (extract.toLowerCase().includes('video game') && !desc.includes('series') && !desc.includes('franchise'));
+    if (!looksLikeGame) continue;
+
+    const cleanTitle = page.title.replace(/\s*\([^)]*video game[^)]*\)$/i, '').replace(/\s*\(\d{4}\)$/i, '').trim();
+    const yearMatch = (page.description || extract).match(/\b(19[7-9]\d|20[0-2]\d)\b/);
+    const platforms = inferPlatformsFromText(combined);
+
+    out.push({
+      igdbId: null,
+      steamAppId: null,
+      slug: slugify(cleanTitle),
+      title: cleanTitle,
+      releaseDate: yearMatch ? `${yearMatch[1]}-01-01` : '',
+      summary: extract,
+      developer: '',
+      genres: [],
+      platforms,
+      coverUrl: page.thumbnail?.source || null,
+      fallbackCoverUrl: null,
+      heroUrl: page.thumbnail?.source || null,
+      addons: [],
+      source: 'wikipedia',
+    });
+  }
+  return out.slice(0, 8);
 }
 
 interface IgdbGameResponse {
@@ -521,18 +729,11 @@ interface IgdbGameResponse {
   artworks?: Array<{ image_id: string }>;
 }
 
-export function slugify(text: string): string {
-  return text
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '') || 'game';
-}
-
 export async function lookupGames(
   db: PlayarrDB,
   config: AppConfig,
   query: string
-): Promise<{ mode: 'igdb' | 'catalog'; results: LookupGame[]; note?: string }> {
+): Promise<{ mode: 'igdb' | 'live' | 'catalog'; results: LookupGame[]; note?: string }> {
   const trimmed = query.trim();
   const { clientId, clientSecret } = getIgdbCredentials(db, config);
 
@@ -551,22 +752,17 @@ export async function lookupGames(
         body,
         signal: AbortSignal.timeout(10000),
       });
-
-      if (!res.ok) {
-        throw new Error(`IGDB returned HTTP ${res.status}`);
-      }
-
+      if (!res.ok) throw new Error(`IGDB returned HTTP ${res.status}`);
       const items = (await res.json()) as IgdbGameResponse[];
       const mapped: LookupGame[] = items.map((item) => {
-        const platforms = Array.from(
-          new Set((item.platforms || []).map((p) => mapIgdbPlatform(p.name)))
-        );
+        const platforms = Array.from(new Set((item.platforms || []).map((p) => mapIgdbPlatform(p.name))));
         const dev = item.involved_companies?.find((c) => c.developer)?.company?.name || '';
         const releaseDate = item.first_release_date
           ? new Date(item.first_release_date * 1000).toISOString().slice(0, 10)
           : '';
         return {
           igdbId: item.id,
+          steamAppId: null,
           slug: item.slug || slugify(item.name),
           title: item.name,
           releaseDate,
@@ -585,92 +781,332 @@ export async function lookupGames(
           source: 'igdb',
         };
       });
-
       return { mode: 'igdb', results: mapped };
     } catch (err) {
       const message = err instanceof Error ? err.message : 'IGDB lookup failed';
+      const fallback = searchBuiltinCatalog(trimmed);
       return {
         mode: 'catalog',
-        results: searchBuiltinCatalog(trimmed),
-        note: `Fell back to built-in catalog (${message})`,
+        results: fallback,
+        note: `Fell back to catalog (${message})`,
       };
     }
   }
 
+  if (trimmed.length < 2 || isOfflineMode()) {
+    return {
+      mode: 'catalog',
+      results: searchBuiltinCatalog(trimmed),
+    };
+  }
+
+  const cacheKey = trimmed.toLowerCase();
+  const cached = searchCache.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now()) {
+    return { mode: 'live', results: cached.results };
+  }
+
+  const [steamRes, wikiRes] = await Promise.allSettled([
+    searchSteamStore(trimmed),
+    searchWikipediaGames(trimmed),
+  ]);
+
+  const builtinHits = searchBuiltinCatalog(trimmed);
+  const steamHits = steamRes.status === 'fulfilled' ? steamRes.value : [];
+  const wikiHits = wikiRes.status === 'fulfilled' ? wikiRes.value : [];
+
+  const merged = new Map<string, LookupGame>();
+  for (const item of [...builtinHits, ...steamHits, ...wikiHits]) {
+    const key = slugify(item.title);
+    if (!merged.has(key)) {
+      merged.set(key, item);
+    } else {
+      // Backfill coverUrl/steamAppId if missing on higher-priority entry
+      const existing = merged.get(key)!;
+      if (!existing.steamAppId && item.steamAppId) existing.steamAppId = item.steamAppId;
+      if (!existing.coverUrl && item.coverUrl) existing.coverUrl = item.coverUrl;
+      if (!existing.summary && item.summary) existing.summary = item.summary;
+    }
+  }
+
+  const results = Array.from(merged.values()).slice(0, 25);
+  searchCache.set(cacheKey, { expiresAt: Date.now() + 5 * 60_000, results });
+
   return {
-    mode: 'catalog',
-    results: searchBuiltinCatalog(trimmed),
+    mode: steamRes.status === 'fulfilled' || wikiRes.status === 'fulfilled' ? 'live' : 'catalog',
+    results,
   };
 }
 
-function searchBuiltinCatalog(query: string): LookupGame[] {
-  const q = query.toLowerCase();
-  const filtered = q
-    ? BUILTIN_CATALOG.filter(
-        (g) =>
-          g.title.toLowerCase().includes(q) ||
-          g.developer.toLowerCase().includes(q) ||
-          g.genres.some((genre) => genre.toLowerCase().includes(q)) ||
-          g.platforms.some((p) => p.toLowerCase().includes(q))
-      )
-    : BUILTIN_CATALOG;
-  return filtered.map((g) => ({ ...g, source: 'catalog' as const }));
+interface SteamAppDetailsResponse {
+  [id: string]: {
+    success: boolean;
+    data?: {
+      name: string;
+      steam_appid: number;
+      short_description?: string;
+      header_image?: string;
+      developers?: string[];
+      genres?: Array<{ description: string }>;
+      platforms?: { windows?: boolean; mac?: boolean; linux?: boolean };
+      release_date?: { date?: string };
+      metacritic?: { score?: number };
+      price_overview?: { final_formatted?: string };
+    };
+  };
 }
 
-export function getDiscoverFeed(db: PlayarrDB, config: AppConfig): DiscoverFeed {
+export async function getGameMetadataDetails(
+  _db: PlayarrDB,
+  _config: AppConfig,
+  params: { steamAppId?: number | null; igdbId?: number | null; slug?: string; title?: string }
+): Promise<LookupGame | null> {
+  const builtin = BUILTIN_CATALOG.find(
+    (g) =>
+      (params.igdbId && g.igdbId === params.igdbId) ||
+      (params.steamAppId && g.steamAppId === params.steamAppId) ||
+      (params.slug && g.slug === params.slug)
+  );
+
+  if (params.steamAppId && !isOfflineMode()) {
+    const cacheKey = `steam:${params.steamAppId}`;
+    const cached = detailsCache.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now()) {
+      return cached.data;
+    }
+    try {
+      const url = `https://store.steampowered.com/api/appdetails?appids=${params.steamAppId}&l=english&cc=US`;
+      const res = await fetch(url, {
+        headers: { 'User-Agent': 'Playarr/1.0' },
+        signal: AbortSignal.timeout(7000),
+      });
+      if (res.ok) {
+        const json = (await res.json()) as SteamAppDetailsResponse;
+        const entry = json[String(params.steamAppId)];
+        if (entry?.success && entry.data) {
+          const d = entry.data;
+          const platforms: string[] = [];
+          if (d.platforms?.windows !== false) platforms.push('win64');
+          if (d.platforms?.linux) platforms.push('linux');
+          if (d.platforms?.mac) platforms.push('macos');
+          const hydrated: LookupGame = {
+            igdbId: builtin?.igdbId ?? null,
+            steamAppId: d.steam_appid,
+            slug: builtin?.slug || slugify(d.name),
+            title: d.name,
+            releaseDate: parseSteamDate(d.release_date?.date) || builtin?.releaseDate || '',
+            summary: (d.short_description || builtin?.summary || '').replace(/<[^>]+>/g, ''),
+            developer: (d.developers || []).join(', ') || builtin?.developer || '',
+            genres: (d.genres || []).map((g) => g.description).slice(0, 4),
+            platforms: builtin?.platforms || (platforms.length ? platforms : ['win64']),
+            rating: d.metacritic?.score ?? builtin?.rating,
+            coverUrl: steamCover(d.steam_appid),
+            fallbackCoverUrl: d.header_image || steamHeader(d.steam_appid),
+            heroUrl: steamHero(d.steam_appid),
+            priceText: d.price_overview?.final_formatted || null,
+            addons: builtin?.addons || [],
+            source: builtin ? 'catalog' : 'steam',
+          };
+          detailsCache.set(cacheKey, { expiresAt: Date.now() + 30 * 60_000, data: hydrated });
+          return hydrated;
+        }
+      }
+    } catch {
+      // fall through to builtin fallback
+    }
+  }
+
+  return builtin ? { ...builtin, source: 'catalog' } : null;
+}
+
+interface SteamFeaturedItem {
+  id: number;
+  type: number;
+  name: string;
+  final_price?: number;
+  currency?: string;
+  windows_available?: boolean;
+  mac_available?: boolean;
+  linux_available?: boolean;
+  header_image?: string;
+  large_capsule_image?: string;
+}
+
+interface SteamFeaturedResponse {
+  top_sellers?: { items?: SteamFeaturedItem[] };
+  new_releases?: { items?: SteamFeaturedItem[] };
+  coming_soon?: { items?: SteamFeaturedItem[] };
+  specials?: { items?: SteamFeaturedItem[] };
+}
+
+async function fetchSteamFeatured(): Promise<SteamFeaturedResponse | null> {
+  if (isOfflineMode()) return null;
+  if (featuredCache && featuredCache.expiresAt > Date.now()) {
+    return featuredCache.raw;
+  }
+  try {
+    const res = await fetch('https://store.steampowered.com/api/featuredcategories/?cc=US&l=english', {
+      headers: { 'User-Agent': 'Playarr/1.0' },
+      signal: AbortSignal.timeout(7000),
+    });
+    if (!res.ok) return null;
+    const raw = (await res.json()) as SteamFeaturedResponse;
+    featuredCache = { expiresAt: Date.now() + 15 * 60_000, raw };
+    return raw;
+  } catch {
+    return null;
+  }
+}
+
+function mapSteamFeaturedItems(items: SteamFeaturedItem[] | undefined): LookupGame[] {
+  if (!items) return [];
+  const seen = new Set<number>();
+  const out: LookupGame[] = [];
+  for (const item of items) {
+    if (item.type !== 0 || !item.id || !item.name || seen.has(item.id)) continue;
+    if (HARDWARE_REGEX.test(item.name)) continue;
+    seen.add(item.id);
+    const platforms: string[] = [];
+    if (item.windows_available !== false) platforms.push('win64');
+    if (item.linux_available) platforms.push('linux');
+    if (item.mac_available) platforms.push('macos');
+    out.push({
+      igdbId: null,
+      steamAppId: item.id,
+      slug: slugify(item.name),
+      title: item.name,
+      releaseDate: '',
+      summary: '',
+      developer: '',
+      genres: [],
+      platforms: platforms.length ? platforms : ['win64'],
+      coverUrl: steamCover(item.id),
+      fallbackCoverUrl: item.header_image || item.large_capsule_image || steamHeader(item.id),
+      heroUrl: steamHero(item.id),
+      priceText: formatCents(item.final_price, item.currency),
+      addons: [],
+      source: 'steam',
+    });
+  }
+  return out;
+}
+
+export async function getDiscoverFeed(db: PlayarrDB, config: AppConfig): Promise<DiscoverFeed> {
   const games = db
-    .prepare('SELECT id, igdb_id, slug, status FROM games')
-    .all() as Array<{ id: number; igdb_id: number | null; slug: string; status: string }>;
-  const requests = db
-    .prepare("SELECT id, igdb_id, slug, status, game_id FROM game_requests WHERE status IN ('pending', 'approved', 'available') ORDER BY id DESC")
+    .prepare('SELECT id, igdb_id, steam_app_id, slug, status FROM games')
     .all() as Array<{
-      id: number;
-      igdb_id: number | null;
-      slug: string;
-      status: string;
-      game_id: number | null;
-    }>;
+    id: number;
+    igdb_id: number | null;
+    steam_app_id: number | null;
+    slug: string;
+    status: string;
+  }>;
+  const requests = db
+    .prepare(
+      "SELECT id, igdb_id, steam_app_id, slug, status, game_id FROM game_requests WHERE status IN ('pending', 'approved', 'available') ORDER BY id DESC"
+    )
+    .all() as Array<{
+    id: number;
+    igdb_id: number | null;
+    steam_app_id: number | null;
+    slug: string;
+    status: string;
+    game_id: number | null;
+  }>;
 
   const gameByIgdb = new Map<number, { id: number; status: string }>();
+  const gameBySteam = new Map<number, { id: number; status: string }>();
   const gameBySlug = new Map<string, { id: number; status: string }>();
   for (const g of games) {
     if (g.igdb_id !== null) gameByIgdb.set(g.igdb_id, { id: g.id, status: g.status });
+    if (g.steam_app_id !== null) gameBySteam.set(g.steam_app_id, { id: g.id, status: g.status });
     gameBySlug.set(g.slug, { id: g.id, status: g.status });
   }
 
   const reqByIgdb = new Map<number, { id: number; status: string }>();
+  const reqBySteam = new Map<number, { id: number; status: string }>();
   const reqBySlug = new Map<string, { id: number; status: string }>();
   for (const r of requests) {
     if (r.igdb_id !== null && !reqByIgdb.has(r.igdb_id)) {
       reqByIgdb.set(r.igdb_id, { id: r.id, status: r.status });
+    }
+    if (r.steam_app_id !== null && !reqBySteam.has(r.steam_app_id)) {
+      reqBySteam.set(r.steam_app_id, { id: r.id, status: r.status });
     }
     if (!reqBySlug.has(r.slug)) {
       reqBySlug.set(r.slug, { id: r.id, status: r.status });
     }
   }
 
-  const enriched: DiscoverItem[] = BUILTIN_CATALOG.map((g) => {
-    const matchedGame = gameByIgdb.get(g.igdbId) || gameBySlug.get(g.slug) || null;
-    const matchedReq = reqByIgdb.get(g.igdbId) || reqBySlug.get(g.slug) || null;
+  const enrich = (item: LookupGame): DiscoverItem => {
+    const matchedGame =
+      (item.igdbId ? gameByIgdb.get(item.igdbId) : undefined) ||
+      (item.steamAppId ? gameBySteam.get(item.steamAppId) : undefined) ||
+      gameBySlug.get(item.slug) ||
+      null;
+    const matchedReq =
+      (item.igdbId ? reqByIgdb.get(item.igdbId) : undefined) ||
+      (item.steamAppId ? reqBySteam.get(item.steamAppId) : undefined) ||
+      reqBySlug.get(item.slug) ||
+      null;
     return {
-      ...g,
-      source: 'catalog',
+      ...item,
       inLibrary: Boolean(matchedGame),
       gameId: matchedGame?.id ?? null,
       libraryStatus: matchedGame?.status ?? null,
       requestStatus: matchedReq?.status ?? null,
       requestId: matchedReq?.id ?? null,
     };
-  });
+  };
 
-  const bySlug = new Map(enriched.map((i) => [i.slug, i]));
+  const builtinEnriched = BUILTIN_CATALOG.map((g) => enrich({ ...g, source: 'catalog' }));
+  const bySlug = new Map(builtinEnriched.map((i) => [i.slug, i]));
   const pick = (slugs: string[]) =>
     slugs.map((s) => bySlug.get(s)).filter((x): x is DiscoverItem => Boolean(x));
 
-  const featured = pick(['baldurs-gate-3', 'elden-ring', 'cyberpunk-2077', 'hades-ii']);
+  const steamFeatured = await fetchSteamFeatured();
+  const sections: DiscoverSection[] = [];
 
-  const sections: DiscoverSection[] = [
-    {
+  if (steamFeatured) {
+    const topSellers = mapSteamFeaturedItems(steamFeatured.top_sellers?.items).map(enrich);
+    const newReleases = mapSteamFeaturedItems(steamFeatured.new_releases?.items).slice(0, 18).map(enrich);
+    const comingSoon = mapSteamFeaturedItems(steamFeatured.coming_soon?.items).slice(0, 18).map(enrich);
+    const specials = mapSteamFeaturedItems(steamFeatured.specials?.items).slice(0, 18).map(enrich);
+
+    if (topSellers.length > 0) {
+      sections.push({
+        id: 'top_sellers',
+        title: 'Top Sellers on Steam',
+        subtitle: 'Live store chart updated continuously',
+        items: topSellers,
+      });
+    }
+    if (newReleases.length > 0) {
+      sections.push({
+        id: 'new_releases',
+        title: 'New & Trending Releases',
+        subtitle: 'Just launched across PC',
+        items: newReleases,
+      });
+    }
+    if (specials.length > 0) {
+      sections.push({
+        id: 'specials',
+        title: 'Featured & Popular',
+        subtitle: 'Highlighted titles and current deals',
+        items: specials,
+      });
+    }
+    if (comingSoon.length > 0) {
+      sections.push({
+        id: 'coming_soon',
+        title: 'Coming Soon',
+        subtitle: 'Upcoming releases you can request ahead of launch',
+        items: comingSoon,
+      });
+    }
+  } else {
+    sections.push({
       id: 'trending',
       title: 'Trending Now',
       subtitle: 'Most requested and highest-rated games',
@@ -684,38 +1120,41 @@ export function getDiscoverFeed(db: PlayarrDB, config: AppConfig): DiscoverFeed 
         'the-witcher-3-wild-hunt',
         'deep-rock-galactic',
       ]),
-    },
-    {
+    });
+    sections.push({
       id: 'upcoming',
       title: 'Upcoming & Recent Releases',
       subtitle: 'Fresh releases and anticipated sequels',
-      items: enriched
+      items: builtinEnriched
         .filter((i) => (i.releaseDate || '') >= '2024-01-01')
         .sort((a, b) => (b.releaseDate || '').localeCompare(a.releaseDate || '')),
-    },
-    {
-      id: 'indie',
-      title: 'Acclaimed Indie & Roguelikes',
-      subtitle: 'Top-rated indie gems across PC and Switch',
-      items: enriched.filter(
-        (i) => i.genres.includes('Indie') || i.genres.includes('Roguelike')
-      ),
-    },
-    {
-      id: 'retro',
-      title: 'Retro & Classics',
-      subtitle: 'Timeless masterpieces preserved for posterity',
-      items: enriched.filter(
-        (i) =>
-          i.genres.includes('Retro') ||
-          i.platforms.some((p) => ['snes', 'ps1', 'ps2', 'nds', 'gba'].includes(p)) ||
-          (i.releaseDate || '') < '2012-01-01'
-      ),
-    },
-  ];
+    });
+  }
+
+  sections.push({
+    id: 'indie',
+    title: 'Acclaimed Indie & Roguelikes',
+    subtitle: 'Top-rated indie gems across PC and Switch',
+    items: builtinEnriched.filter(
+      (i) => i.genres.includes('Indie') || i.genres.includes('Roguelike')
+    ),
+  });
+  sections.push({
+    id: 'retro',
+    title: 'Retro & Console Classics',
+    subtitle: 'Timeless masterpieces preserved for posterity',
+    items: builtinEnriched.filter(
+      (i) =>
+        i.genres.includes('Retro') ||
+        i.platforms.some((p) => ['snes', 'ps1', 'ps2', 'nds', 'gba'].includes(p)) ||
+        (i.releaseDate || '') < '2012-01-01'
+    ),
+  });
+
+  const featured = pick(['baldurs-gate-3', 'elden-ring', 'cyberpunk-2077', 'hades-ii']);
 
   const genreCounts = new Map<string, number>();
-  for (const item of enriched) {
+  for (const item of builtinEnriched) {
     for (const genre of item.genres) {
       genreCounts.set(genre, (genreCounts.get(genre) || 0) + 1);
     }
@@ -725,7 +1164,7 @@ export function getDiscoverFeed(db: PlayarrDB, config: AppConfig): DiscoverFeed 
     .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
 
   return {
-    mode: isIgdbConfigured(db, config) ? 'igdb' : 'catalog',
+    mode: isIgdbConfigured(db, config) ? 'igdb' : steamFeatured ? 'live' : 'catalog',
     featured,
     sections,
     genres,

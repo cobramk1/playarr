@@ -1,6 +1,7 @@
 export interface Game {
   id: number;
   igdbId: number | null;
+  steamAppId?: number | null;
   slug: string;
   title: string;
   releaseDate: string | null;
@@ -55,7 +56,8 @@ export interface GameDetail extends Game {
 }
 
 export interface LookupGame {
-  igdbId: number;
+  igdbId: number | null;
+  steamAppId?: number | null;
   slug: string;
   title: string;
   releaseDate: string;
@@ -64,10 +66,12 @@ export interface LookupGame {
   genres: string[];
   platforms: string[];
   coverUrl: string | null;
+  fallbackCoverUrl?: string | null;
   heroUrl: string | null;
   rating?: number;
+  priceText?: string | null;
   addons: Array<{ kind: 'dlc' | 'expansion' | 'extra'; title: string }>;
-  source: 'igdb' | 'catalog';
+  source: 'igdb' | 'steam' | 'wikipedia' | 'catalog';
 }
 
 export interface DiscoverItem extends LookupGame {
@@ -86,7 +90,7 @@ export interface DiscoverSection {
 }
 
 export interface DiscoverFeed {
-  mode: 'igdb' | 'catalog';
+  mode: 'igdb' | 'live' | 'catalog';
   featured: DiscoverItem[];
   sections: DiscoverSection[];
   genres: Array<{ name: string; count: number }>;
@@ -95,6 +99,7 @@ export interface DiscoverFeed {
 export interface GameRequest {
   id: number;
   igdbId: number | null;
+  steamAppId?: number | null;
   slug: string;
   title: string;
   releaseDate: string | null;
@@ -166,6 +171,7 @@ export interface SystemStatus {
   version: string;
   nodeVersion: string;
   igdbMode: 'live' | 'catalog';
+  metadataMode?: 'igdb' | 'steam_live';
   counts: {
     games: number;
     missing: number;
@@ -309,9 +315,17 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 export const api = {
   getSystemStatus: () => request<SystemStatus>('/system/status'),
   lookupGames: (q: string) =>
-    request<{ mode: 'igdb' | 'catalog'; results: LookupGame[]; note?: string }>(
+    request<{ mode: 'igdb' | 'live' | 'catalog'; results: LookupGame[]; note?: string }>(
       `/lookup?q=${encodeURIComponent(q)}`
     ),
+  getMetadataDetails: (params: { steamAppId?: number | null; igdbId?: number | null; slug?: string; title?: string }) => {
+    const qs = new URLSearchParams();
+    if (params.steamAppId) qs.set('steamAppId', String(params.steamAppId));
+    if (params.igdbId) qs.set('igdbId', String(params.igdbId));
+    if (params.slug) qs.set('slug', params.slug);
+    if (params.title) qs.set('title', params.title);
+    return request<LookupGame>(`/metadata/details?${qs.toString()}`);
+  },
   getGames: () => request<Game[]>('/games'),
   getGame: (id: number) => request<GameDetail>(`/games/${id}`),
   createGame: (payload: Record<string, unknown>) =>
