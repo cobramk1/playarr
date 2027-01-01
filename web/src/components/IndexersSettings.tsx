@@ -4,12 +4,14 @@ import {
   FlaskConical,
   Pencil,
   Plus,
+  RefreshCw,
   Rss,
+  Save,
   Trash2,
   X,
   XCircle,
 } from 'lucide-react';
-import { api, type DownloadClient, type Indexer } from '../lib/api';
+import { api, type DownloadClient, type Indexer, type ProwlarrSettings } from '../lib/api';
 
 const PRESETS: Array<{
   implementation: Indexer['implementation'];
@@ -98,10 +100,30 @@ export function IndexersSettings({
   const [testResult, setTestResult] = useState<{ ok: boolean; message: string } | null>(null);
   const [saving, setSaving] = useState(false);
 
+  // Prowlarr state
+  const [prow, setProw] = useState<ProwlarrSettings>({
+    url: '',
+    apiKey: '',
+    hasApiKey: false,
+    categories: '1000,4050',
+    enabled: false,
+    searchOnAdd: true,
+    autoGrabOnAdd: false,
+  });
+  const [prowTesting, setProwTesting] = useState(false);
+  const [prowSyncing, setProwSyncing] = useState(false);
+  const [prowSaving, setProwSaving] = useState(false);
+  const [prowTestResult, setProwTestResult] = useState<{ ok: boolean; message: string } | null>(null);
+
   const load = useCallback(async () => {
-    const [idxs, cls] = await Promise.all([api.getIndexers(), api.getDownloadClients()]);
+    const [idxs, cls, pr] = await Promise.all([
+      api.getIndexers(),
+      api.getDownloadClients(),
+      api.getProwlarr(),
+    ]);
     setIndexers(idxs);
     setClients(cls);
+    setProw(pr);
   }, []);
 
   useEffect(() => {
@@ -194,8 +216,188 @@ export function IndexersSettings({
 
   const activePreset = PRESETS.find((p) => p.implementation === form.implementation) || PRESETS[0];
 
+  const handleSaveProwlarr = async () => {
+    setProwSaving(true);
+    try {
+      const updated = await api.updateProwlarr({
+        url: prow.url,
+        apiKey: prow.apiKey,
+        categories: prow.categories,
+        enabled: prow.enabled,
+        searchOnAdd: prow.searchOnAdd,
+        autoGrabOnAdd: prow.autoGrabOnAdd,
+      });
+      setProw(updated);
+      onNotify('Prowlarr settings saved');
+      onRefreshGlobal();
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Failed to save Prowlarr settings', 'error');
+    } finally {
+      setProwSaving(false);
+    }
+  };
+
+  const handleTestProwlarr = async () => {
+    setProwTesting(true);
+    setProwTestResult(null);
+    try {
+      const res = await api.testProwlarr({ url: prow.url, apiKey: prow.apiKey });
+      setProwTestResult({ ok: res.ok, message: res.message });
+    } catch (err) {
+      setProwTestResult({ ok: false, message: err instanceof Error ? err.message : 'Test failed' });
+    } finally {
+      setProwTesting(false);
+    }
+  };
+
+  const handleSyncProwlarr = async () => {
+    setProwSyncing(true);
+    try {
+      await api.updateProwlarr({
+        url: prow.url,
+        apiKey: prow.apiKey,
+        categories: prow.categories,
+        enabled: prow.enabled,
+        searchOnAdd: prow.searchOnAdd,
+        autoGrabOnAdd: prow.autoGrabOnAdd,
+      });
+      const res = await api.syncProwlarr();
+      onNotify(`Synced ${res.synced} indexer(s) from Prowlarr (${res.created} added, ${res.updated} updated)`);
+      await load();
+      onRefreshGlobal();
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Prowlarr sync failed', 'error');
+    } finally {
+      setProwSyncing(false);
+    }
+  };
+
   return (
-    <div className="space-y-4">
+    <div className="space-y-6">
+      {/* Native Prowlarr Integration Panel */}
+      <div className="space-y-4 rounded-xl border border-indigo-500/30 bg-slate-900/70 p-5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-base font-semibold text-white">Prowlarr Integration</h2>
+            <p className="text-xs text-slate-400">
+              Connect Prowlarr once to search all your indexers automatically whenever you click Add on a game.
+            </p>
+          </div>
+          <span
+            className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${
+              prow.enabled && prow.url && (prow.hasApiKey || prow.apiKey)
+                ? 'bg-emerald-500/20 text-emerald-300'
+                : 'bg-slate-800 text-slate-400'
+            }`}
+          >
+            {prow.enabled && prow.url ? 'Connected' : 'Disabled'}
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <div className="sm:col-span-2">
+            <label className="mb-1 block text-xs text-slate-300">Prowlarr URL</label>
+            <input
+              value={prow.url}
+              onChange={(e) => setProw({ ...prow, url: e.target.value })}
+              placeholder="http://prowlarr:9696"
+              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-xs text-white focus:border-indigo-500 focus:outline-none"
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs text-slate-300">Categories</label>
+            <input
+              value={prow.categories}
+              onChange={(e) => setProw({ ...prow, categories: e.target.value })}
+              placeholder="1000,4050"
+              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-xs text-white focus:border-indigo-500 focus:outline-none"
+            />
+          </div>
+        </div>
+
+        <div>
+          <label className="mb-1 block text-xs text-slate-300">Prowlarr API Key</label>
+          <input
+            type="password"
+            value={prow.apiKey}
+            onChange={(e) => setProw({ ...prow, apiKey: e.target.value })}
+            placeholder="Paste API key from Prowlarr → Settings → General"
+            className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-xs text-white focus:border-indigo-500 focus:outline-none"
+          />
+        </div>
+
+        <div className="flex flex-wrap gap-5 text-xs text-slate-300">
+          <label className="flex cursor-pointer items-center gap-2">
+            <input
+              type="checkbox"
+              checked={prow.enabled}
+              onChange={(e) => setProw({ ...prow, enabled: e.target.checked })}
+            />
+            Enable Prowlarr
+          </label>
+          <label className="flex cursor-pointer items-center gap-2">
+            <input
+              type="checkbox"
+              checked={prow.searchOnAdd}
+              onChange={(e) => setProw({ ...prow, searchOnAdd: e.target.checked })}
+            />
+            Search Prowlarr automatically when adding a game
+          </label>
+          <label className="flex cursor-pointer items-center gap-2">
+            <input
+              type="checkbox"
+              checked={prow.autoGrabOnAdd}
+              onChange={(e) => setProw({ ...prow, autoGrabOnAdd: e.target.checked })}
+            />
+            Auto-grab best release on add
+          </label>
+        </div>
+
+        {prowTestResult && (
+          <div
+            className={`flex items-center gap-2 rounded-lg border px-3 py-2 text-xs ${
+              prowTestResult.ok
+                ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300'
+                : 'border-rose-500/40 bg-rose-500/10 text-rose-300'
+            }`}
+          >
+            {prowTestResult.ok ? (
+              <CheckCircle2 className="h-4 w-4 shrink-0" />
+            ) : (
+              <XCircle className="h-4 w-4 shrink-0" />
+            )}
+            <span>{prowTestResult.message}</span>
+          </div>
+        )}
+
+        <div className="flex flex-wrap items-center gap-2 pt-1">
+          <button
+            onClick={handleTestProwlarr}
+            disabled={prowTesting || !prow.url}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700 disabled:opacity-50"
+          >
+            <FlaskConical className="h-3.5 w-3.5" />
+            {prowTesting ? 'Testing...' : 'Test Connection'}
+          </button>
+          <button
+            onClick={handleSyncProwlarr}
+            disabled={prowSyncing || !prow.url}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-500/40 bg-indigo-600/20 px-3 py-1.5 text-xs font-medium text-indigo-200 hover:bg-indigo-600/30 disabled:opacity-50"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${prowSyncing ? 'animate-spin' : ''}`} />
+            {prowSyncing ? 'Syncing...' : 'Sync Indexers'}
+          </button>
+          <button
+            onClick={handleSaveProwlarr}
+            disabled={prowSaving}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-indigo-500 disabled:opacity-50"
+          >
+            <Save className="h-3.5 w-3.5" />
+            {prowSaving ? 'Saving...' : 'Save Prowlarr'}
+          </button>
+        </div>
+      </div>
+
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-base font-semibold text-white">Indexers</h2>

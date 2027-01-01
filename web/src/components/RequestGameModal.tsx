@@ -3,6 +3,7 @@ import { Plus, Send, Star, X } from 'lucide-react';
 import {
   api,
   formatPlatform,
+  type GameCreateResponse,
   type LookupGame,
   type QualityProfile,
 } from '../lib/api';
@@ -12,7 +13,7 @@ interface RequestGameModalProps {
   game: LookupGame;
   profiles: QualityProfile[];
   onClose: () => void;
-  onSubmitted: (title: string, status: string) => void;
+  onSubmitted: (title: string, status: string, createdGame?: GameCreateResponse) => void;
 }
 
 export function RequestGameModal({
@@ -115,7 +116,7 @@ export function RequestGameModal({
     setSubmitting(true);
     setError(null);
     try {
-      await api.createGame({
+      const created = await api.createGame({
         igdbId: hydrated.igdbId ?? null,
         steamAppId: hydrated.steamAppId ?? null,
         slug: hydrated.slug,
@@ -130,8 +131,9 @@ export function RequestGameModal({
         monitored: true,
         qualityProfileId,
         addons: hydrated.addons,
+        searchOnAdd: true,
       });
-      onSubmitted(hydrated.title, 'added');
+      onSubmitted(hydrated.title, 'added', created);
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to add game');

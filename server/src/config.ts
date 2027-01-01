@@ -21,6 +21,8 @@ export interface AppConfig {
   igdbClientId: string;
   igdbClientSecret: string;
   steamGridDbApiKey: string;
+  prowlarrUrl: string;
+  prowlarrApiKey: string;
   version: string;
 }
 
@@ -61,6 +63,8 @@ export function loadConfig(): AppConfig {
     igdbClientId: (process.env.IGDB_CLIENT_ID || '').trim(),
     igdbClientSecret: (process.env.IGDB_CLIENT_SECRET || '').trim(),
     steamGridDbApiKey: (process.env.STEAMGRIDDB_API_KEY || '').trim(),
+    prowlarrUrl: (process.env.PROWLARR_URL || '').trim().replace(/\/+$/, ''),
+    prowlarrApiKey: (process.env.PROWLARR_API_KEY || '').trim(),
     version: '1.0.0',
   };
 }

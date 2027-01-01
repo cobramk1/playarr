@@ -1170,3 +1170,275 @@ export async function getDiscoverFeed(db: PlayarrDB, config: AppConfig): Promise
     genres,
   };
 }
+
+export const CATALOG_GENRES: Array<{ name: string; tagId: number }> = [
+  { name: 'Action', tagId: 19 },
+  { name: 'Adventure', tagId: 21 },
+  { name: 'RPG', tagId: 122 },
+  { name: 'Strategy', tagId: 9 },
+  { name: 'Indie', tagId: 492 },
+  { name: 'Simulation', tagId: 599 },
+  { name: 'Roguelike', tagId: 1716 },
+  { name: 'Metroidvania', tagId: 1628 },
+  { name: 'Platformer', tagId: 1625 },
+  { name: 'Shooter', tagId: 1774 },
+  { name: 'Sci-Fi', tagId: 3942 },
+  { name: 'Horror', tagId: 1667 },
+  { name: 'Open World', tagId: 1695 },
+  { name: 'Co-op', tagId: 1685 },
+  { name: 'Survival', tagId: 1662 },
+  { name: 'Puzzle', tagId: 1664 },
+  { name: 'Racing', tagId: 699 },
+  { name: 'Sports', tagId: 701 },
+  { name: 'Retro', tagId: 4004 },
+];
+
+export interface CatalogOptions {
+  page?: number;
+  pageSize?: number;
+  sort?: 'popular' | 'rating' | 'newest' | 'title';
+  genre?: string;
+  platform?: string;
+  q?: string;
+}
+
+export interface CatalogResponse {
+  mode: 'live' | 'catalog';
+  page: number;
+  pageSize: number;
+  totalCount: number;
+  hasMore: boolean;
+  items: DiscoverItem[];
+  genres: string[];
+}
+
+const catalogCache = new Map<string, { expiresAt: number; totalCount: number; items: LookupGame[] }>();
+
+function decodeHtml(str: string): string {
+  return str
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&apos;/g, "'")
+    .trim();
+}
+
+function parseSteamCatalogHtml(html: string): LookupGame[] {
+  const blocks = html.split('<a href="https://store.steampowered.com/app/');
+  const out: LookupGame[] = [];
+  const seen = new Set<number>();
+
+  for (let i = 1; i < blocks.length; i++) {
+    const row = blocks[i].split('</a>')[0] || '';
+    const appIdMatch = row.match(/data-ds-appid="(\d+)"/);
+    const titleMatch = row.match(/<span class="title">([^<]+)<\/span>/);
+    if (!appIdMatch || !titleMatch) continue;
+
+    const appId = Number.parseInt(appIdMatch[1], 10);
+    const title = decodeHtml(titleMatch[1]);
+    if (!appId || !title || seen.has(appId) || HARDWARE_REGEX.test(title)) continue;
+    seen.add(appId);
+
+    const platforms: string[] = [];
+    if (row.includes('platform_img win')) platforms.push('win64');
+    if (row.includes('platform_img linux')) platforms.push('linux');
+    if (row.includes('platform_img mac')) platforms.push('macos');
+    if (platforms.length === 0) platforms.push('win64');
+
+    const releaseMatch = row.match(/class="search_released[^"]*">([\s\S]*?)<\/div>/);
+    const releaseDate = releaseMatch ? parseSteamDate(decodeHtml(releaseMatch[1])) : '';
+
+    const reviewMatch = row.match(/data-tooltip-html="[^"]*?(\d{1,3})%\s+of\s+the/i);
+    const rating = reviewMatch ? Number.parseInt(reviewMatch[1], 10) : undefined;
+
+    out.push({
+      igdbId: null,
+      steamAppId: appId,
+      slug: slugify(title),
+      title,
+      releaseDate,
+      summary: '',
+      developer: '',
+      genres: [],
+      platforms,
+      coverUrl: steamCover(appId),
+      fallbackCoverUrl: steamHeader(appId),
+      heroUrl: steamHero(appId),
+      rating: rating && Number.isFinite(rating) ? rating : undefined,
+      addons: [],
+      source: 'steam',
+    });
+  }
+
+  return out;
+}
+
+export async function browseCatalog(
+  db: PlayarrDB,
+  _config: AppConfig,
+  opts: CatalogOptions = {}
+): Promise<CatalogResponse> {
+  const page = Math.max(1, Math.floor(opts.page || 1));
+  const pageSize = Math.min(50, Math.max(12, Math.floor(opts.pageSize || 24)));
+  const sort = opts.sort || 'popular';
+  const genre = (opts.genre || '').trim();
+  const platform = (opts.platform || '').trim();
+  const q = (opts.q || '').trim();
+  const start = (page - 1) * pageSize;
+
+  // Build enrichment maps from DB
+  const games = db
+    .prepare('SELECT id, igdb_id, steam_app_id, slug, status FROM games')
+    .all() as Array<{
+    id: number;
+    igdb_id: number | null;
+    steam_app_id: number | null;
+    slug: string;
+    status: string;
+  }>;
+  const requests = db
+    .prepare(
+      "SELECT id, igdb_id, steam_app_id, slug, status FROM game_requests WHERE status IN ('pending', 'approved', 'available') ORDER BY id DESC"
+    )
+    .all() as Array<{
+    id: number;
+    igdb_id: number | null;
+    steam_app_id: number | null;
+    slug: string;
+    status: string;
+  }>;
+
+  const gameByIgdb = new Map<number, { id: number; status: string }>();
+  const gameBySteam = new Map<number, { id: number; status: string }>();
+  const gameBySlug = new Map<string, { id: number; status: string }>();
+  for (const g of games) {
+    if (g.igdb_id !== null) gameByIgdb.set(g.igdb_id, { id: g.id, status: g.status });
+    if (g.steam_app_id !== null) gameBySteam.set(g.steam_app_id, { id: g.id, status: g.status });
+    gameBySlug.set(g.slug, { id: g.id, status: g.status });
+  }
+
+  const reqByIgdb = new Map<number, { id: number; status: string }>();
+  const reqBySteam = new Map<number, { id: number; status: string }>();
+  const reqBySlug = new Map<string, { id: number; status: string }>();
+  for (const r of requests) {
+    if (r.igdb_id !== null && !reqByIgdb.has(r.igdb_id)) reqByIgdb.set(r.igdb_id, { id: r.id, status: r.status });
+    if (r.steam_app_id !== null && !reqBySteam.has(r.steam_app_id)) reqBySteam.set(r.steam_app_id, { id: r.id, status: r.status });
+    if (!reqBySlug.has(r.slug)) reqBySlug.set(r.slug, { id: r.id, status: r.status });
+  }
+
+  const enrich = (item: LookupGame): DiscoverItem => {
+    const matchedGame =
+      (item.igdbId ? gameByIgdb.get(item.igdbId) : undefined) ||
+      (item.steamAppId ? gameBySteam.get(item.steamAppId) : undefined) ||
+      gameBySlug.get(item.slug) ||
+      null;
+    const matchedReq =
+      (item.igdbId ? reqByIgdb.get(item.igdbId) : undefined) ||
+      (item.steamAppId ? reqBySteam.get(item.steamAppId) : undefined) ||
+      reqBySlug.get(item.slug) ||
+      null;
+    return {
+      ...item,
+      inLibrary: Boolean(matchedGame),
+      gameId: matchedGame?.id ?? null,
+      libraryStatus: matchedGame?.status ?? null,
+      requestStatus: matchedReq?.status ?? null,
+      requestId: matchedReq?.id ?? null,
+    };
+  };
+
+  if (!isOfflineMode()) {
+    const sortMap: Record<string, string> = {
+      popular: '_ASC',
+      rating: 'Reviews_DESC',
+      newest: 'Released_DESC',
+      title: 'Name_ASC',
+    };
+    const url = new URL('https://store.steampowered.com/search/results/');
+    url.searchParams.set('query', '');
+    if (q) url.searchParams.set('term', q);
+    url.searchParams.set('start', String(start));
+    url.searchParams.set('count', String(pageSize));
+    url.searchParams.set('category1', '998'); // Games only
+    url.searchParams.set('sort_by', sortMap[sort] || '_ASC');
+    url.searchParams.set('infinite', '1');
+    url.searchParams.set('cc', 'US');
+    url.searchParams.set('l', 'english');
+    const genreEntry = CATALOG_GENRES.find((g) => g.name.toLowerCase() === genre.toLowerCase());
+    if (genreEntry) {
+      url.searchParams.set('tags', String(genreEntry.tagId));
+    }
+    if (platform === 'linux') url.searchParams.set('os', 'linux');
+    else if (platform === 'macos') url.searchParams.set('os', 'mac');
+    else if (platform === 'win64') url.searchParams.set('os', 'win');
+
+    const cacheKey = url.toString();
+    const cached = catalogCache.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now()) {
+      return {
+        mode: 'live',
+        page,
+        pageSize,
+        totalCount: cached.totalCount,
+        hasMore: start + cached.items.length < cached.totalCount,
+        items: cached.items.map(enrich),
+        genres: CATALOG_GENRES.map((g) => g.name),
+      };
+    }
+
+    try {
+      const res = await fetch(url, {
+        headers: { 'User-Agent': 'Playarr/1.0' },
+        signal: AbortSignal.timeout(8000),
+      });
+      if (res.ok) {
+        const data = (await res.json()) as { total_count?: number; results_html?: string };
+        const totalCount = Number(data.total_count || 0);
+        const parsed = parseSteamCatalogHtml(data.results_html || '');
+        if (parsed.length > 0 || q) {
+          catalogCache.set(cacheKey, { expiresAt: Date.now() + 10 * 60_000, totalCount, items: parsed });
+          return {
+            mode: 'live',
+            page,
+            pageSize,
+            totalCount,
+            hasMore: start + parsed.length < totalCount,
+            items: parsed.map(enrich),
+            genres: CATALOG_GENRES.map((g) => g.name),
+          };
+        }
+      }
+    } catch {
+      // fall back to built-in catalog
+    }
+  }
+
+  // Fallback / offline curated catalog
+  let list = BUILTIN_CATALOG.map((g) => ({ ...g, source: 'catalog' as const }));
+  if (q) {
+    const ql = q.toLowerCase();
+    list = list.filter((g) => g.title.toLowerCase().includes(ql) || g.developer.toLowerCase().includes(ql));
+  }
+  if (genre) {
+    list = list.filter((g) => g.genres.some((gn) => gn.toLowerCase() === genre.toLowerCase()));
+  }
+  if (platform && platform !== 'all') {
+    list = list.filter((g) => g.platforms.includes(platform));
+  }
+  if (sort === 'rating') list.sort((a, b) => (b.rating || 0) - (a.rating || 0));
+  else if (sort === 'newest') list.sort((a, b) => (b.releaseDate || '').localeCompare(a.releaseDate || ''));
+  else if (sort === 'title') list.sort((a, b) => a.title.localeCompare(b.title));
+
+  const slice = list.slice(start, start + pageSize);
+  return {
+    mode: 'catalog',
+    page,
+    pageSize,
+    totalCount: list.length,
+    hasMore: start + slice.length < list.length,
+    items: slice.map(enrich),
+    genres: CATALOG_GENRES.map((g) => g.name),
+  };
+}

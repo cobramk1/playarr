@@ -167,11 +167,44 @@ export interface HistoryEvent {
   createdAt: string;
 }
 
+export interface ProwlarrSettings {
+  url: string;
+  apiKey: string;
+  hasApiKey: boolean;
+  categories: string;
+  enabled: boolean;
+  searchOnAdd: boolean;
+  autoGrabOnAdd: boolean;
+}
+
+export interface ProwlarrSearchSummary {
+  searched: boolean;
+  releaseCount: number;
+  releases: ReleaseCandidate[];
+  indexerErrors: Array<{ indexerId: number; name: string; error: string }>;
+  autoGrabbed: { clientName: string; title: string; jobId: number } | null;
+}
+
+export interface GameCreateResponse extends Game {
+  prowlarrSearch?: ProwlarrSearchSummary;
+}
+
+export interface CatalogResponse {
+  mode: 'live' | 'catalog';
+  page: number;
+  pageSize: number;
+  totalCount: number;
+  hasMore: boolean;
+  items: DiscoverItem[];
+  genres: string[];
+}
+
 export interface SystemStatus {
   version: string;
   nodeVersion: string;
   igdbMode: 'live' | 'catalog';
   metadataMode?: 'igdb' | 'steam_live';
+  prowlarrEnabled?: boolean;
   counts: {
     games: number;
     missing: number;
@@ -329,7 +362,7 @@ export const api = {
   getGames: () => request<Game[]>('/games'),
   getGame: (id: number) => request<GameDetail>(`/games/${id}`),
   createGame: (payload: Record<string, unknown>) =>
-    request<Game>('/games', { method: 'POST', body: JSON.stringify(payload) }),
+    request<GameCreateResponse>('/games', { method: 'POST', body: JSON.stringify(payload) }),
   updateGame: (id: number, payload: Record<string, unknown>) =>
     request<Game>(`/games/${id}`, { method: 'PUT', body: JSON.stringify(payload) }),
   deleteGame: (id: number) => request<void>(`/games/${id}`, { method: 'DELETE' }),
@@ -442,6 +475,36 @@ export const api = {
       body: JSON.stringify({ reason: reason || '' }),
     }),
   deleteRequest: (id: number) => request<void>(`/requests/${id}`, { method: 'DELETE' }),
+  browseCatalog: (params: {
+    page?: number;
+    pageSize?: number;
+    sort?: 'popular' | 'rating' | 'newest' | 'title';
+    genre?: string;
+    platform?: string;
+    q?: string;
+  }) => {
+    const qs = new URLSearchParams();
+    if (params.page) qs.set('page', String(params.page));
+    if (params.pageSize) qs.set('pageSize', String(params.pageSize));
+    if (params.sort) qs.set('sort', params.sort);
+    if (params.genre) qs.set('genre', params.genre);
+    if (params.platform && params.platform !== 'all') qs.set('platform', params.platform);
+    if (params.q) qs.set('q', params.q);
+    return request<CatalogResponse>(`/catalog?${qs.toString()}`);
+  },
+  getProwlarr: () => request<ProwlarrSettings>('/prowlarr'),
+  updateProwlarr: (payload: Record<string, unknown>) =>
+    request<ProwlarrSettings>('/prowlarr', { method: 'PUT', body: JSON.stringify(payload) }),
+  testProwlarr: (payload: Record<string, unknown>) =>
+    request<{ ok: boolean; message: string; version?: string; appName?: string }>(
+      '/prowlarr/test',
+      { method: 'POST', body: JSON.stringify(payload) }
+    ),
+  syncProwlarr: () =>
+    request<{ ok: boolean; synced: number; created: number; updated: number; total: number }>(
+      '/prowlarr/sync',
+      { method: 'POST' }
+    ),
 };
 
 export interface WsEvent {

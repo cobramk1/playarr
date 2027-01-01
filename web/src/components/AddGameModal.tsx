@@ -4,6 +4,7 @@ import {
   ALL_PLATFORMS,
   api,
   formatPlatform,
+  type GameCreateResponse,
   type LookupGame,
   type QualityProfile,
 } from '../lib/api';
@@ -12,7 +13,7 @@ import { PosterArtwork } from './PosterCard';
 interface AddGameModalProps {
   profiles: QualityProfile[];
   onClose: () => void;
-  onAdded: (title: string) => void;
+  onAdded: (created: GameCreateResponse) => void;
 }
 
 export function AddGameModal({ profiles, onClose, onAdded }: AddGameModalProps) {
@@ -59,7 +60,7 @@ export function AddGameModal({ profiles, onClose, onAdded }: AddGameModalProps) 
     setSubmitting(true);
     setError(null);
     try {
-      await api.createGame({
+      const created = await api.createGame({
         igdbId: game.igdbId ?? null,
         steamAppId: game.steamAppId ?? null,
         slug: game.slug,
@@ -74,8 +75,9 @@ export function AddGameModal({ profiles, onClose, onAdded }: AddGameModalProps) 
         monitored,
         qualityProfileId: selectedProfile,
         addons: game.addons,
+        searchOnAdd: true,
       });
-      onAdded(game.title);
+      onAdded(created);
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to add game');
@@ -90,15 +92,16 @@ export function AddGameModal({ profiles, onClose, onAdded }: AddGameModalProps) 
     setSubmitting(true);
     setError(null);
     try {
-      await api.createGame({
+      const created = await api.createGame({
         title: customTitle.trim(),
         developer: customDeveloper.trim(),
         releaseDate: customDate || null,
         platforms: customPlatforms.length ? customPlatforms : ['win64'],
         monitored,
         qualityProfileId: selectedProfile,
+        searchOnAdd: true,
       });
-      onAdded(customTitle.trim());
+      onAdded(created);
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to add game');

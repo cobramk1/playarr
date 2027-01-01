@@ -13,10 +13,13 @@ services:
       - TZ=${TZ:-UTC}
       - PLAYARR_CONFIG_DIR=/config
       - PLAYARR_DATA_DIR=/data
-      # Optional live IGDB & SteamGridDB metadata integration
+      # Optional: live IGDB & SteamGridDB metadata integration
       - IGDB_CLIENT_ID=${IGDB_CLIENT_ID:-}
       - IGDB_CLIENT_SECRET=${IGDB_CLIENT_SECRET:-}
       - STEAMGRIDDB_API_KEY=${STEAMGRIDDB_API_KEY:-}
+      # Optional: native Prowlarr integration (auto-search on Add)
+      - PROWLARR_URL=${PROWLARR_URL:-}
+      - PROWLARR_API_KEY=${PROWLARR_API_KEY:-}
     volumes:
       - ./config:/config
       - ./data:/data

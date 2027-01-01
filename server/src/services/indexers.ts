@@ -1,4 +1,6 @@
+import type { AppConfig } from '../config.js';
 import type { PlayarrDB } from '../db.js';
+import { getProwlarrConfig, searchProwlarrDirect } from './prowlarr.js';
 import { parseFilename, type ParsedFilename } from './storage.js';
 
 export type IndexerImplementation = 'torznab' | 'newznab' | 'rss' | 'json_api';
@@ -219,12 +221,12 @@ export async function testIndexer(indexer: IndexerConfig): Promise<IndexerTestRe
   }
 }
 
-interface QualityProfileRow {
+export interface QualityProfileRow {
   platform_priority_json: string;
   format_priority_json: string;
 }
 
-function scoreRelease(
+export function scoreRelease(
   parsed: ParsedFilename,
   seeders: number | null,
   indexerPriority: number,
@@ -294,10 +296,20 @@ interface IndexerRow {
   download_client_id: number | null;
 }
 
+export function hasSearchableSources(db: PlayarrDB, config: AppConfig): boolean {
+  const prow = getProwlarrConfig(db, config);
+  if (prow.enabled) return true;
+  const count = (
+    db.prepare('SELECT COUNT(*) AS c FROM indexers WHERE enable_search = 1').get() as { c: number }
+  ).c;
+  return count > 0;
+}
+
 export async function searchIndexers(
   db: PlayarrDB,
   query: string,
-  game?: { qualityProfileId?: number | null }
+  game?: { qualityProfileId?: number | null },
+  config?: AppConfig
 ): Promise<{
   releases: ReleaseCandidate[];
   indexerErrors: Array<{ indexerId: number; name: string; error: string }>;
@@ -306,22 +318,40 @@ export async function searchIndexers(
     .prepare('SELECT * FROM indexers WHERE enable_search = 1 ORDER BY priority ASC, id ASC')
     .all() as unknown as IndexerRow[];
 
-  if (rows.length === 0) {
-    return { releases: [], indexerErrors: [] };
-  }
-
   const profile = game?.qualityProfileId
     ? ((db
         .prepare('SELECT platform_priority_json, format_priority_json FROM quality_profiles WHERE id = ?')
         .get(game.qualityProfileId) as unknown as QualityProfileRow) || null)
     : null;
 
+  const prowEnabled = config ? getProwlarrConfig(db, config).enabled : false;
+  if (rows.length === 0 && !prowEnabled) {
+    return { releases: [], indexerErrors: [] };
+  }
+
   const queryTokens = query
     .toLowerCase()
     .split(/[^a-z0-9]+/)
     .filter((t) => t.length >= 2);
 
-  const settled = await Promise.allSettled(
+  const releases: ReleaseCandidate[] = [];
+  const indexerErrors: Array<{ indexerId: number; name: string; error: string }> = [];
+
+  // Query native Prowlarr direct search in parallel with individual indexers
+  const prowlarrPromise =
+    config && prowEnabled
+      ? searchProwlarrDirect(db, config, query, profile)
+          .then((items) => releases.push(...items))
+          .catch((err) => {
+            indexerErrors.push({
+              indexerId: 0,
+              name: 'Prowlarr',
+              error: err instanceof Error ? err.message : String(err),
+            });
+          })
+      : Promise.resolve();
+
+  const settledPromise = Promise.allSettled(
     rows.map(async (row) => {
       let url = row.base_url.trim();
       const headers: Record<string, string> = {};
@@ -403,8 +433,7 @@ export async function searchIndexers(
     })
   );
 
-  const releases: ReleaseCandidate[] = [];
-  const indexerErrors: Array<{ indexerId: number; name: string; error: string }> = [];
+  const [, settled] = await Promise.all([prowlarrPromise, settledPromise]);
 
   settled.forEach((result, i) => {
     const row = rows[i];
@@ -419,6 +448,16 @@ export async function searchIndexers(
     }
   });
 
-  releases.sort((a, b) => b.score - a.score);
-  return { releases, indexerErrors };
+  // Deduplicate releases (e.g. if both Prowlarr direct & synced Torznab are active)
+  const deduped = new Map<string, ReleaseCandidate>();
+  for (const rel of releases) {
+    const key = `${rel.guid || ''}|${rel.title.toLowerCase()}`;
+    const existing = deduped.get(key);
+    if (!existing || rel.score > existing.score) {
+      deduped.set(key, rel);
+    }
+  }
+
+  const sorted = Array.from(deduped.values()).sort((a, b) => b.score - a.score);
+  return { releases: sorted, indexerErrors };
 }

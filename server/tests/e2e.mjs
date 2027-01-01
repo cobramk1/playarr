@@ -77,12 +77,67 @@ function startMockTorznabServer() {
   });
 }
 
+function startMockProwlarrServer() {
+  return new Promise((resolve, reject) => {
+    const server = http.createServer((req, res) => {
+      const url = new URL(req.url || '/', 'http://127.0.0.1');
+      if (req.headers['x-api-key'] !== 'prowlarr-test-key') {
+        res.statusCode = 401;
+        res.setHeader('Content-Type', 'application/json');
+        res.end(JSON.stringify({ message: 'Unauthorized' }));
+        return;
+      }
+      res.setHeader('Content-Type', 'application/json');
+      if (url.pathname === '/api/v1/system/status') {
+        res.end(JSON.stringify({ appName: 'Prowlarr', version: '1.31.2.4975' }));
+        return;
+      }
+      if (url.pathname === '/api/v1/indexer') {
+        res.end(
+          JSON.stringify([
+            { id: 7, name: 'Mock Prowlarr GameIdx', enable: true, protocol: 'torrent', priority: 15 },
+          ])
+        );
+        return;
+      }
+      if (url.pathname === '/api/v1/search') {
+        const q = url.searchParams.get('query') || 'Game';
+        res.end(
+          JSON.stringify([
+            {
+              guid: `prowlarr-${q.toLowerCase().replace(/\s+/g, '-')}`,
+              title: `${q} v2.0.5 Win64 GOG`,
+              indexerId: 7,
+              indexer: 'Mock Prowlarr GameIdx',
+              protocol: 'torrent',
+              magnetUrl: `magnet:?xt=urn:btih:fedcba9876543210fedcba9876543210fedcba98&dn=${encodeURIComponent(q)}`,
+              size: 4200000000,
+              seeders: 88,
+              leechers: 12,
+              publishDate: '2027-01-01T00:00:00Z',
+            },
+          ])
+        );
+        return;
+      }
+      res.statusCode = 404;
+      res.end(JSON.stringify({ message: 'Not found' }));
+    });
+    server.on('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      const addr = server.address();
+      resolve({ server, url: `http://127.0.0.1:${addr.port}` });
+    });
+  });
+}
+
 async function main() {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'playarr-e2e-'));
   const configDir = path.join(tmpDir, 'config');
   const dataDir = path.join(tmpDir, 'data');
   const blackholeDir = path.join(tmpDir, 'blackhole');
   const mockTorznab = await startMockTorznabServer();
+  const mockProwlarr = await startMockProwlarrServer();
   const port = await getFreePort();
   const baseUrl = `http://127.0.0.1:${port}`;
 
@@ -420,6 +475,80 @@ async function main() {
     assert.equal(steamReq.steamAppId, 1091500);
     console.log('✓ GET /api/v1/metadata/details and steamAppId-only game request');
 
+    // 15. All-Games Catalog pagination
+    const catRes = await fetch(`${baseUrl}/api/v1/catalog?page=1&pageSize=12&sort=popular`);
+    assert.equal(catRes.status, 200);
+    const cat = await catRes.json();
+    assert.ok(cat.items.length === 12, `Expected 12 catalog items, got ${cat.items.length}`);
+    assert.ok(cat.totalCount >= 20, 'Expected totalCount >= 20');
+    assert.ok(Array.isArray(cat.genres) && cat.genres.length > 5, 'Expected catalog genres');
+    console.log('✓ GET /api/v1/catalog pagination & genres');
+
+    // 16. Native Prowlarr save, test, sync & search-on-add / auto-grab-on-add
+    const prowSaveRes = await fetch(`${baseUrl}/api/v1/prowlarr`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        url: mockProwlarr.url,
+        apiKey: 'prowlarr-test-key',
+        categories: '1000,4050',
+        enabled: true,
+        searchOnAdd: true,
+        autoGrabOnAdd: false,
+      }),
+    });
+    assert.equal(prowSaveRes.status, 200);
+    const prowSaved = await prowSaveRes.json();
+    assert.equal(prowSaved.apiKey, '••••••••');
+    assert.equal(prowSaved.enabled, true);
+
+    const prowTestRes = await fetch(`${baseUrl}/api/v1/prowlarr/test`, { method: 'POST' });
+    assert.equal(prowTestRes.status, 200);
+    const prowTest = await prowTestRes.json();
+    assert.equal(prowTest.ok, true);
+
+    const prowSyncRes = await fetch(`${baseUrl}/api/v1/prowlarr/sync`, { method: 'POST' });
+    assert.equal(prowSyncRes.status, 200);
+    const prowSync = await prowSyncRes.json();
+    assert.equal(prowSync.synced, 1);
+
+    // Add Factorio -> should auto-search Prowlarr and return releases
+    const addFactorioRes = await fetch(`${baseUrl}/api/v1/games`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        igdbId: 14454,
+        steamAppId: 427520,
+        title: 'Factorio',
+        platforms: ['win64', 'linux'],
+        searchOnAdd: true,
+      }),
+    });
+    assert.equal(addFactorioRes.status, 201);
+    const factorio = await addFactorioRes.json();
+    assert.equal(factorio.prowlarrSearch.searched, true);
+    assert.ok(factorio.prowlarrSearch.releaseCount >= 1);
+    assert.ok(factorio.prowlarrSearch.releases[0].title.includes('Factorio'));
+
+    // Add RimWorld with autoGrab -> should auto-search AND grab to blackhole
+    const addRimRes = await fetch(`${baseUrl}/api/v1/games`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        igdbId: 9789,
+        steamAppId: 294100,
+        title: 'RimWorld',
+        platforms: ['win64'],
+        searchOnAdd: true,
+        autoGrab: true,
+      }),
+    });
+    assert.equal(addRimRes.status, 201);
+    const rimworld = await addRimRes.json();
+    assert.ok(rimworld.prowlarrSearch.autoGrabbed, 'Expected autoGrabbed release');
+    assert.equal(rimworld.prowlarrSearch.autoGrabbed.clientName, 'Test Blackhole');
+    console.log('✓ Native Prowlarr test, sync, search-on-add, and auto-grab-on-add');
+
     console.log('\nAll Playarr E2E tests passed!');
   } catch (err) {
     console.error('E2E failure:', err);
@@ -428,6 +557,7 @@ async function main() {
     process.exitCode = 1;
   } finally {
     mockTorznab.server.close();
+    mockProwlarr.server.close();
     child.kill('SIGTERM');
     await new Promise((r) => child.once('exit', r));
     fs.rmSync(tmpDir, { recursive: true, force: true });

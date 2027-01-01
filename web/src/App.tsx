@@ -6,6 +6,7 @@ import {
   Compass,
   Gamepad2,
   Inbox,
+  LayoutGrid,
   Library,
   Search,
   Settings,
@@ -18,14 +19,17 @@ import {
   formatBytes,
   subscribeEvents,
   type Game,
+  type GameCreateResponse,
   type LookupGame,
   type QualityProfile,
+  type ReleaseCandidate,
   type SystemStatus,
 } from './lib/api';
 import { AddGameModal } from './components/AddGameModal';
 import { RequestGameModal } from './components/RequestGameModal';
 import { PosterArtwork } from './components/PosterCard';
 import { DiscoverPage } from './pages/DiscoverPage';
+import { CatalogPage } from './pages/CatalogPage';
 import { RequestsPage } from './pages/RequestsPage';
 import { LibraryPage } from './pages/LibraryPage';
 import { GameDetailPage } from './pages/GameDetailPage';
@@ -36,6 +40,7 @@ import { SettingsPage } from './pages/SettingsPage';
 
 type Route =
   | 'discover'
+  | 'catalog'
   | 'requests'
   | 'library'
   | 'calendar'
@@ -52,6 +57,10 @@ interface Toast {
 export default function App() {
   const [route, setRoute] = useState<Route>('discover');
   const [selectedGameId, setSelectedGameId] = useState<number | null>(null);
+  const [initialSearchResults, setInitialSearchResults] = useState<{
+    releases: ReleaseCandidate[];
+    indexerErrors: Array<{ indexerId: number; name: string; error: string }>;
+  } | null>(null);
   const [showAddModal, setShowAddModal] = useState(false);
   const [requestTarget, setRequestTarget] = useState<LookupGame | null>(null);
 
@@ -173,6 +182,7 @@ export default function App() {
     badgeAccent?: 'indigo' | 'slate';
   }> = [
     { key: 'discover', label: 'Discover', icon: Compass },
+    { key: 'catalog', label: 'Catalog', icon: LayoutGrid },
     {
       key: 'requests',
       label: 'Requests',
@@ -198,7 +208,33 @@ export default function App() {
   ];
 
   const openGame = (id: number) => {
+    setInitialSearchResults(null);
     setSelectedGameId(id);
+  };
+
+  const handleAddedWithProwlarr = (created: GameCreateResponse) => {
+    refreshAll();
+    const ps = created.prowlarrSearch;
+    if (ps?.autoGrabbed) {
+      notify(
+        `Added "${created.title}" & auto-grabbed "${ps.autoGrabbed.title}" via ${ps.autoGrabbed.clientName}`
+      );
+      setInitialSearchResults(null);
+      setSelectedGameId(created.id);
+      return;
+    }
+    if (ps?.searched) {
+      notify(
+        `Added "${created.title}" — Prowlarr found ${ps.releaseCount} release${ps.releaseCount === 1 ? '' : 's'}`
+      );
+      setInitialSearchResults({
+        releases: ps.releases,
+        indexerErrors: ps.indexerErrors,
+      });
+      setSelectedGameId(created.id);
+      return;
+    }
+    notify(`Added "${created.title}". Connect Prowlarr in Settings → Indexers to auto-search.`);
   };
 
   const handleSelectSearchResult = (item: LookupGame) => {
@@ -401,9 +437,15 @@ export default function App() {
             <GameDetailPage
               gameId={selectedGameId}
               profiles={profiles}
-              onBack={() => setSelectedGameId(null)}
+              initialSearchResults={initialSearchResults}
+              onConsumedInitialSearch={() => setInitialSearchResults(null)}
+              onBack={() => {
+                setSelectedGameId(null);
+                setInitialSearchResults(null);
+              }}
               onDeleted={() => {
                 setSelectedGameId(null);
+                setInitialSearchResults(null);
                 refreshAll();
               }}
               onNotify={notify}
@@ -415,6 +457,14 @@ export default function App() {
               onRequestGame={(item) => setRequestTarget(item)}
               onOpenGame={openGame}
               onGoRequests={() => setRoute('requests')}
+            />
+          ) : route === 'catalog' ? (
+            <CatalogPage
+              profiles={profiles}
+              prowlarrEnabled={Boolean(status?.prowlarrEnabled)}
+              onGameAdded={handleAddedWithProwlarr}
+              onOpenGame={openGame}
+              onNotify={notify}
             />
           ) : route === 'requests' ? (
             <RequestsPage
@@ -451,10 +501,7 @@ export default function App() {
         <AddGameModal
           profiles={profiles}
           onClose={() => setShowAddModal(false)}
-          onAdded={(title) => {
-            notify(`Added "${title}" to library`);
-            refreshAll();
-          }}
+          onAdded={handleAddedWithProwlarr}
         />
       )}
 
@@ -463,13 +510,15 @@ export default function App() {
           game={requestTarget}
           profiles={profiles}
           onClose={() => setRequestTarget(null)}
-          onSubmitted={(title, reqStatus) => {
+          onSubmitted={(title, reqStatus, createdGame) => {
+            if (createdGame) {
+              handleAddedWithProwlarr(createdGame);
+              return;
+            }
             notify(
-              reqStatus === 'added'
-                ? `Added "${title}" directly to Library`
-                : reqStatus === 'approved'
-                  ? `Auto-approved "${title}" and added to library`
-                  : `Requested "${title}"`
+              reqStatus === 'approved'
+                ? `Auto-approved "${title}" and added to library`
+                : `Requested "${title}"`
             );
             refreshAll();
           }}

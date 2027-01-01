@@ -6,6 +6,7 @@ import type { AppConfig } from '../config.js';
 import { getSetting, getSettingsMap, logHistory, setSetting, type PlayarrDB } from '../db.js';
 import { broadcast } from '../events.js';
 import {
+  browseCatalog,
   getDiscoverFeed,
   getGameMetadataDetails,
   isIgdbConfigured,
@@ -13,12 +14,18 @@ import {
   slugify,
 } from '../services/metadata.js';
 import {
+  hasSearchableSources,
   searchIndexers,
   testIndexer,
   type IndexerConfig,
   type IndexerImplementation,
   type ReleaseProtocol,
 } from '../services/indexers.js';
+import {
+  getProwlarrConfig,
+  syncProwlarrIndexers,
+  testProwlarr,
+} from '../services/prowlarr.js';
 import {
   rowToClientConfig,
   selectDownloadClient,
@@ -268,6 +275,7 @@ export function createApiRouter(db: PlayarrDB, config: AppConfig): Router {
       nodeVersion: process.version,
       igdbMode: isIgdbConfigured(db, config) ? 'live' : 'catalog',
       metadataMode: isIgdbConfigured(db, config) ? 'igdb' : 'steam_live',
+      prowlarrEnabled: getProwlarrConfig(db, config).enabled,
       counts: {
         games: gamesCount,
         missing: missingCount,
@@ -353,6 +361,8 @@ export function createApiRouter(db: PlayarrDB, config: AppConfig): Router {
     monitored: z.boolean().optional(),
     qualityProfileId: z.number().int().positive().nullable().optional(),
     latestKnownVersion: z.string().nullable().optional(),
+    searchOnAdd: z.boolean().optional(),
+    autoGrab: z.boolean().optional(),
     addons: z
       .array(
         z.object({
@@ -363,7 +373,7 @@ export function createApiRouter(db: PlayarrDB, config: AppConfig): Router {
       .optional(),
   });
 
-  router.post('/games', (req, res) => {
+  router.post('/games', async (req, res) => {
     const parsed = createGameSchema.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({ error: 'Invalid game payload', details: parsed.error.flatten() });
@@ -417,8 +427,105 @@ export function createApiRouter(db: PlayarrDB, config: AppConfig): Router {
       });
       broadcast('library_updated', { gameId, action: 'created' });
 
+      // Optional automatic Prowlarr / indexer search on Add
+      const prowCfg = getProwlarrConfig(db, config);
+      const shouldSearch = data.searchOnAdd ?? prowCfg.searchOnAdd;
+      const shouldAutoGrab = data.autoGrab ?? prowCfg.autoGrabOnAdd;
+      let prowlarrSearch: {
+        searched: boolean;
+        releaseCount: number;
+        releases: unknown[];
+        indexerErrors: Array<{ indexerId: number; name: string; error: string }>;
+        autoGrabbed: { clientName: string; title: string; jobId: number } | null;
+      } = {
+        searched: false,
+        releaseCount: 0,
+        releases: [],
+        indexerErrors: [],
+        autoGrabbed: null,
+      };
+
+      if (shouldSearch && hasSearchableSources(db, config)) {
+        const searchRes = await searchIndexers(
+          db,
+          data.title.trim(),
+          { qualityProfileId: data.qualityProfileId ?? defaultProfile?.id ?? null },
+          config
+        );
+        logHistory(
+          db,
+          'prowlarr_search',
+          `Searched Prowlarr/indexers for "${data.title.trim()}": ${searchRes.releases.length} release(s) found`,
+          gameId,
+          { releaseCount: searchRes.releases.length, errors: searchRes.indexerErrors.length }
+        );
+
+        let autoGrabbed: { clientName: string; title: string; jobId: number } | null = null;
+        if (shouldAutoGrab && searchRes.releases.length > 0) {
+          const best = searchRes.releases[0];
+          const clientRow = selectDownloadClient(db, best.protocol, null, best.downloadClientId);
+          if (clientRow) {
+            try {
+              const clientCfg = rowToClientConfig(clientRow);
+              const grabRes = await sendToDownloadClient(clientCfg, config, {
+                title: best.title,
+                downloadUrl: best.downloadUrl,
+                protocol: best.protocol,
+              });
+              const jobStatus = clientCfg.implementation === 'blackhole' ? 'queued' : 'downloading';
+              const gNow = new Date().toISOString();
+              const localIndexerId =
+                best.indexerId &&
+                db.prepare('SELECT id FROM indexers WHERE id = ?').get(best.indexerId)
+                  ? best.indexerId
+                  : null;
+              const jobInsert = db
+                .prepare(`
+                  INSERT INTO queue_jobs
+                    (game_id, provider_id, indexer_id, download_client_id, title, platform, version, status, progress, source_path, download_url, external_id, error_message, created_at, updated_at)
+                  VALUES (?, NULL, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, NULL, ?, ?)
+                `)
+                .run(
+                  gameId,
+                  localIndexerId,
+                  clientRow.id,
+                  best.title,
+                  best.platform,
+                  best.version ?? null,
+                  jobStatus,
+                  grabRes.savedPath || null,
+                  best.downloadUrl,
+                  grabRes.externalId || null,
+                  gNow,
+                  gNow
+                );
+              const jobId = Number(jobInsert.lastInsertRowid);
+              logHistory(
+                db,
+                'release_grabbed',
+                `Auto-grabbed "${best.title}" via ${clientRow.name}`,
+                gameId,
+                { clientName: clientRow.name, externalId: grabRes.externalId, savedPath: grabRes.savedPath }
+              );
+              broadcast('queue_updated', { jobId, status: jobStatus, progress: 0, title: best.title });
+              autoGrabbed = { clientName: clientRow.name, title: best.title, jobId };
+            } catch {
+              // Keep search results available even if auto-grab fails
+            }
+          }
+        }
+
+        prowlarrSearch = {
+          searched: true,
+          releaseCount: searchRes.releases.length,
+          releases: searchRes.releases,
+          indexerErrors: searchRes.indexerErrors,
+          autoGrabbed,
+        };
+      }
+
       const row = db.prepare('SELECT * FROM games WHERE id = ?').get(gameId) as Record<string, unknown>;
-      res.status(201).json(mapGame(row));
+      res.status(201).json({ ...mapGame(row), prowlarrSearch });
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Failed to create game';
       if (msg.includes('UNIQUE constraint')) {
@@ -976,8 +1083,69 @@ export function createApiRouter(db: PlayarrDB, config: AppConfig): Router {
       res.status(400).json({ error: 'Query parameter q is required' });
       return;
     }
-    const result = await searchIndexers(db, q);
+    const result = await searchIndexers(db, q, undefined, config);
     res.json(result);
+  });
+
+  // Prowlarr Native Integration
+  router.get('/prowlarr', (_req, res) => {
+    const cfg = getProwlarrConfig(db, config);
+    res.json({
+      url: cfg.url,
+      apiKey: cfg.apiKey ? MASK : '',
+      hasApiKey: Boolean(cfg.apiKey),
+      categories: cfg.categories,
+      enabled: cfg.enabled,
+      searchOnAdd: cfg.searchOnAdd,
+      autoGrabOnAdd: cfg.autoGrabOnAdd,
+    });
+  });
+
+  router.put('/prowlarr', (req, res) => {
+    const body = (req.body || {}) as Record<string, unknown>;
+    if (typeof body.url === 'string') setSetting(db, 'prowlarr_url', body.url.trim().replace(/\/+$/, ''));
+    if (typeof body.apiKey === 'string' && body.apiKey !== MASK) {
+      setSetting(db, 'prowlarr_api_key', body.apiKey.trim());
+    }
+    if (typeof body.categories === 'string') setSetting(db, 'prowlarr_categories', body.categories.trim() || '1000,4050');
+    if (typeof body.enabled === 'boolean') setSetting(db, 'prowlarr_enabled', body.enabled ? 'true' : 'false');
+    if (typeof body.searchOnAdd === 'boolean') setSetting(db, 'search_on_add', body.searchOnAdd ? 'true' : 'false');
+    if (typeof body.autoGrabOnAdd === 'boolean') setSetting(db, 'auto_grab_on_add', body.autoGrabOnAdd ? 'true' : 'false');
+
+    const cfg = getProwlarrConfig(db, config);
+    res.json({
+      url: cfg.url,
+      apiKey: cfg.apiKey ? MASK : '',
+      hasApiKey: Boolean(cfg.apiKey),
+      categories: cfg.categories,
+      enabled: cfg.enabled,
+      searchOnAdd: cfg.searchOnAdd,
+      autoGrabOnAdd: cfg.autoGrabOnAdd,
+    });
+  });
+
+  router.post('/prowlarr/test', async (req, res) => {
+    const body = (req.body || {}) as Record<string, unknown>;
+    const saved = getProwlarrConfig(db, config);
+    const url = typeof body.url === 'string' && body.url.trim() ? body.url.trim() : saved.url;
+    const rawKey = typeof body.apiKey === 'string' ? body.apiKey : MASK;
+    const apiKey = rawKey === MASK || !rawKey ? saved.apiKey : rawKey.trim();
+    const result = await testProwlarr(url, apiKey);
+    res.json(result);
+  });
+
+  router.post('/prowlarr/sync', async (_req, res) => {
+    const cfg = getProwlarrConfig(db, config);
+    if (!cfg.url || !cfg.apiKey) {
+      res.status(400).json({ error: 'Configure Prowlarr URL and API key first' });
+      return;
+    }
+    try {
+      const result = await syncProwlarrIndexers(db, cfg.url, cfg.apiKey, cfg.categories);
+      res.json({ ok: true, ...result });
+    } catch (err) {
+      res.status(502).json({ error: err instanceof Error ? err.message : 'Prowlarr sync failed' });
+    }
   });
 
   router.post('/indexers/test', async (req, res) => {
@@ -1334,13 +1502,13 @@ export function createApiRouter(db: PlayarrDB, config: AppConfig): Router {
       return;
     }
     const query = typeof req.query.q === 'string' && req.query.q.trim() ? req.query.q.trim() : game.title;
-    const result = await searchIndexers(db, query, { qualityProfileId: game.quality_profile_id });
+    const result = await searchIndexers(db, query, { qualityProfileId: game.quality_profile_id }, config);
     res.json({ gameId: game.id, query, ...result });
   });
 
   const grabSchema = z.object({
     gameId: z.number().int().positive().nullable().optional(),
-    indexerId: z.number().int().positive().nullable().optional(),
+    indexerId: z.number().int().min(0).nullable().optional(),
     downloadClientId: z.number().int().positive().nullable().optional(),
     title: z.string().min(1),
     downloadUrl: z.string().min(1),
@@ -1387,6 +1555,10 @@ export function createApiRouter(db: PlayarrDB, config: AppConfig): Router {
       const now = new Date().toISOString();
       const jobStatus = clientCfg.implementation === 'blackhole' ? 'queued' : 'downloading';
 
+      const localIndexerId =
+        d.indexerId && db.prepare('SELECT id FROM indexers WHERE id = ?').get(d.indexerId)
+          ? d.indexerId
+          : null;
       const jobInsert = db
         .prepare(`
           INSERT INTO queue_jobs
@@ -1395,7 +1567,7 @@ export function createApiRouter(db: PlayarrDB, config: AppConfig): Router {
         `)
         .run(
           d.gameId ?? null,
-          d.indexerId ?? null,
+          localIndexerId,
           clientRow.id,
           d.title,
           platform,
@@ -1534,6 +1706,22 @@ export function createApiRouter(db: PlayarrDB, config: AppConfig): Router {
   router.get('/discover', async (_req, res) => {
     const feed = await getDiscoverFeed(db, config);
     res.json(feed);
+  });
+
+  router.get('/catalog', async (req, res) => {
+    const page = Number(req.query.page || 1) || 1;
+    const pageSize = Number(req.query.pageSize || 24) || 24;
+    const sortRaw = typeof req.query.sort === 'string' ? req.query.sort : 'popular';
+    const sort = (['popular', 'rating', 'newest', 'title'].includes(sortRaw) ? sortRaw : 'popular') as
+      | 'popular'
+      | 'rating'
+      | 'newest'
+      | 'title';
+    const genre = typeof req.query.genre === 'string' ? req.query.genre : '';
+    const platform = typeof req.query.platform === 'string' ? req.query.platform : '';
+    const q = typeof req.query.q === 'string' ? req.query.q : '';
+    const result = await browseCatalog(db, config, { page, pageSize, sort, genre, platform, q });
+    res.json(result);
   });
 
   router.get('/metadata/details', async (req, res) => {

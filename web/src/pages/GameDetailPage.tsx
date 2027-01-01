@@ -27,6 +27,11 @@ import { PosterArtwork, StatusBadge } from '../components/PosterCard';
 interface GameDetailPageProps {
   gameId: number;
   profiles: QualityProfile[];
+  initialSearchResults?: {
+    releases: ReleaseCandidate[];
+    indexerErrors: Array<{ indexerId: number; name: string; error: string }>;
+  } | null;
+  onConsumedInitialSearch?: () => void;
   onBack: () => void;
   onDeleted: () => void;
   onNotify: (msg: string, kind?: 'info' | 'error') => void;
@@ -35,6 +40,8 @@ interface GameDetailPageProps {
 export function GameDetailPage({
   gameId,
   profiles,
+  initialSearchResults = null,
+  onConsumedInitialSearch,
   onBack,
   onDeleted,
   onNotify,
@@ -66,6 +73,16 @@ export function GameDetailPage({
   useEffect(() => {
     load();
   }, [load]);
+
+  useEffect(() => {
+    if (initialSearchResults) {
+      setReleases(initialSearchResults.releases);
+      setIndexerErrors(initialSearchResults.indexerErrors);
+      setReleasesLoading(false);
+      setReleasesOpen(true);
+      onConsumedInitialSearch?.();
+    }
+  }, [initialSearchResults, onConsumedInitialSearch]);
 
   if (loading && !game) {
     return <div className="py-12 text-center text-sm text-slate-400">Loading game details...</div>;

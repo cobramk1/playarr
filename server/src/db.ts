@@ -242,6 +242,12 @@ function seedDefaults(db: PlayarrDB, config: AppConfig): void {
     steamgriddb_api_key: config.steamGridDbApiKey,
     auto_create_on_watch: 'false',
     auto_approve_requests: 'false',
+    prowlarr_url: config.prowlarrUrl,
+    prowlarr_api_key: config.prowlarrApiKey,
+    prowlarr_categories: '1000,4050',
+    prowlarr_enabled: config.prowlarrUrl && config.prowlarrApiKey ? 'true' : 'false',
+    search_on_add: 'true',
+    auto_grab_on_add: 'false',
   };
   for (const [key, value] of Object.entries(defaultSettings)) {
     insertSetting.run(key, value);
