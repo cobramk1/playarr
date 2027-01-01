@@ -86,11 +86,14 @@ export interface DiscoverSection {
   id: string;
   title: string;
   subtitle: string;
+  browseSort?: 'popular' | 'rating' | 'newest' | 'title';
+  browseGenre?: string;
   items: DiscoverItem[];
 }
 
 export interface DiscoverFeed {
   mode: 'igdb' | 'live' | 'catalog';
+  totalCatalogCount?: number;
   featured: DiscoverItem[];
   sections: DiscoverSection[];
   genres: Array<{ name: string; count: number }>;

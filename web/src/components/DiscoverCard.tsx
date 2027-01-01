@@ -1,14 +1,22 @@
-import { Check, Clock, Eye, Plus, Star } from 'lucide-react';
+import { Check, Clock, Eye, Loader2, Plus, Star } from 'lucide-react';
 import type { DiscoverItem } from '../lib/api';
 import { PosterArtwork } from './PosterCard';
 
 interface DiscoverCardProps {
   item: DiscoverItem;
   onAction: (item: DiscoverItem) => void;
+  onQuickAdd?: (item: DiscoverItem) => void;
+  adding?: boolean;
   className?: string;
 }
 
-export function DiscoverCard({ item, onAction, className = '' }: DiscoverCardProps) {
+export function DiscoverCard({
+  item,
+  onAction,
+  onQuickAdd,
+  adding = false,
+  className = '',
+}: DiscoverCardProps) {
   const year = item.releaseDate ? item.releaseDate.slice(0, 4) : '';
   const isAvailable = item.libraryStatus === 'available';
   const isRequested =
@@ -33,7 +41,7 @@ export function DiscoverCard({ item, onAction, className = '' }: DiscoverCardPro
           className="transition duration-300 group-hover:scale-105"
         />
 
-        {/* Top-left year / rating chip */}
+        {/* Top-left year chip */}
         <div className="absolute left-2 top-2 flex items-center gap-1">
           {year && (
             <span className="rounded-md bg-black/65 px-1.5 py-0.5 text-[10px] font-semibold text-slate-200 backdrop-blur-sm">
@@ -69,7 +77,7 @@ export function DiscoverCard({ item, onAction, className = '' }: DiscoverCardPro
         </div>
 
         {/* Hover overlay with quick CTA */}
-        <div className="absolute inset-0 flex flex-col justify-end bg-gradient-to-t from-[#0b0f19] via-[#0b0f19]/60 to-transparent p-3 opacity-0 transition duration-200 group-hover:opacity-100">
+        <div className="absolute inset-0 flex flex-col justify-end bg-gradient-to-t from-[#0b0f19] via-[#0b0f19]/65 to-transparent p-3 opacity-0 transition duration-200 group-hover:opacity-100">
           {item.rating && (
             <div className="mb-1.5 inline-flex w-fit items-center gap-1 rounded bg-black/60 px-1.5 py-0.5 text-[10px] font-semibold text-amber-300 backdrop-blur-sm">
               <Star className="h-2.5 w-2.5 fill-amber-300" />
@@ -80,9 +88,9 @@ export function DiscoverCard({ item, onAction, className = '' }: DiscoverCardPro
             {item.title}
           </div>
           <div className="mt-0.5 truncate text-[10px] text-slate-300">
-            {item.developer || item.genres.slice(0, 2).join(', ')}
+            {item.developer || item.genres.slice(0, 2).join(', ') || (item.source === 'steam' ? 'Steam' : 'Game')}
           </div>
-          <div className="mt-2.5">
+          <div className="mt-2.5 space-y-1.5">
             {inLib ? (
               <span className="inline-flex w-full items-center justify-center gap-1 rounded-lg bg-white/15 py-1.5 text-[11px] font-semibold text-white backdrop-blur hover:bg-white/25">
                 <Eye className="h-3 w-3" /> Open in Library
@@ -92,6 +100,31 @@ export function DiscoverCard({ item, onAction, className = '' }: DiscoverCardPro
                 <Clock className="h-3 w-3" />{' '}
                 {item.requestStatus === 'approved' ? 'Approved' : 'Requested'}
               </span>
+            ) : onQuickAdd ? (
+              <>
+                <button
+                  type="button"
+                  disabled={adding}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onQuickAdd(item);
+                  }}
+                  className="inline-flex w-full items-center justify-center gap-1 rounded-lg bg-gradient-to-r from-indigo-600 to-sky-500 py-1.5 text-[11px] font-semibold text-white shadow-md hover:from-indigo-500 hover:to-sky-400 disabled:opacity-60"
+                >
+                  {adding ? (
+                    <>
+                      <Loader2 className="h-3 w-3 animate-spin" /> Adding...
+                    </>
+                  ) : (
+                    <>
+                      <Plus className="h-3 w-3" /> Add &amp; Search
+                    </>
+                  )}
+                </button>
+                <span className="block text-center text-[10px] text-slate-300 hover:text-white">
+                  or click for Request / Details
+                </span>
+              </>
             ) : (
               <span className="inline-flex w-full items-center justify-center gap-1 rounded-lg bg-gradient-to-r from-indigo-600 to-sky-500 py-1.5 text-[11px] font-semibold text-white shadow-md">
                 <Plus className="h-3 w-3" /> Request
@@ -101,11 +134,11 @@ export function DiscoverCard({ item, onAction, className = '' }: DiscoverCardPro
         </div>
       </div>
 
-      {/* Subtle footer caption for non-hover readability */}
+      {/* Footer caption */}
       <div className="p-2.5">
         <div className="line-clamp-1 text-xs font-semibold text-slate-100">{item.title}</div>
         <div className="mt-0.5 flex items-center justify-between text-[10px] text-slate-400">
-          <span className="truncate">{item.genres[0] || 'Game'}</span>
+          <span className="truncate">{item.genres[0] || (item.source === 'steam' ? 'PC Game' : 'Game')}</span>
           {item.rating && (
             <span className="ml-1 inline-flex shrink-0 items-center gap-0.5 text-amber-300/90">
               <Star className="h-2.5 w-2.5 fill-amber-300/90" />

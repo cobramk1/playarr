@@ -63,6 +63,10 @@ export default function App() {
   } | null>(null);
   const [showAddModal, setShowAddModal] = useState(false);
   const [requestTarget, setRequestTarget] = useState<LookupGame | null>(null);
+  const [catalogPreset, setCatalogPreset] = useState<{
+    sort?: 'popular' | 'rating' | 'newest' | 'title';
+    genre?: string;
+  }>({});
 
   const [status, setStatus] = useState<SystemStatus | null>(null);
   const [games, setGames] = useState<Game[]>([]);
@@ -453,15 +457,25 @@ export default function App() {
           ) : route === 'discover' ? (
             <DiscoverPage
               games={games}
+              profiles={profiles}
+              prowlarrEnabled={Boolean(status?.prowlarrEnabled)}
               refreshTick={refreshTick}
               onRequestGame={(item) => setRequestTarget(item)}
+              onGameAdded={handleAddedWithProwlarr}
               onOpenGame={openGame}
               onGoRequests={() => setRoute('requests')}
+              onBrowseCatalog={(opts) => {
+                setCatalogPreset(opts || {});
+                setRoute('catalog');
+              }}
+              onNotify={notify}
             />
           ) : route === 'catalog' ? (
             <CatalogPage
               profiles={profiles}
               prowlarrEnabled={Boolean(status?.prowlarrEnabled)}
+              initialSort={catalogPreset.sort}
+              initialGenre={catalogPreset.genre}
               onGameAdded={handleAddedWithProwlarr}
               onOpenGame={openGame}
               onNotify={notify}

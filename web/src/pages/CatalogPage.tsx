@@ -20,6 +20,8 @@ import { PosterArtwork } from '../components/PosterCard';
 interface CatalogPageProps {
   profiles: QualityProfile[];
   prowlarrEnabled: boolean;
+  initialSort?: 'popular' | 'rating' | 'newest' | 'title';
+  initialGenre?: string;
   onGameAdded: (created: GameCreateResponse) => void;
   onOpenGame: (gameId: number) => void;
   onNotify: (msg: string, kind?: 'info' | 'error') => void;
@@ -28,6 +30,8 @@ interface CatalogPageProps {
 export function CatalogPage({
   profiles,
   prowlarrEnabled,
+  initialSort = 'popular',
+  initialGenre = '',
   onGameAdded,
   onOpenGame,
   onNotify,
@@ -41,9 +45,17 @@ export function CatalogPage({
 
   const [query, setQuery] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
-  const [sort, setSort] = useState<'popular' | 'rating' | 'newest' | 'title'>('popular');
-  const [genre, setGenre] = useState('');
+  const [sort, setSort] = useState<'popular' | 'rating' | 'newest' | 'title'>(initialSort);
+  const [genre, setGenre] = useState(initialGenre);
   const [platform, setPlatform] = useState('all');
+
+  useEffect(() => {
+    setSort(initialSort);
+  }, [initialSort]);
+
+  useEffect(() => {
+    setGenre(initialGenre);
+  }, [initialGenre]);
 
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);

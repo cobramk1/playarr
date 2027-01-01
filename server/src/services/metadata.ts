@@ -34,11 +34,14 @@ export interface DiscoverSection {
   id: string;
   title: string;
   subtitle: string;
+  browseSort?: 'popular' | 'rating' | 'newest' | 'title';
+  browseGenre?: string;
   items: DiscoverItem[];
 }
 
 export interface DiscoverFeed {
   mode: 'igdb' | 'live' | 'catalog';
+  totalCatalogCount: number;
   featured: DiscoverItem[];
   sections: DiscoverSection[];
   genres: Array<{ name: string; count: number }>;
@@ -1066,50 +1069,126 @@ export async function getDiscoverFeed(db: PlayarrDB, config: AppConfig): Promise
 
   const steamFeatured = await fetchSteamFeatured();
   const sections: DiscoverSection[] = [];
+  let totalCatalogCount = BUILTIN_CATALOG.length;
 
-  if (steamFeatured) {
-    const topSellers = mapSteamFeaturedItems(steamFeatured.top_sellers?.items).map(enrich);
-    const newReleases = mapSteamFeaturedItems(steamFeatured.new_releases?.items).slice(0, 18).map(enrich);
-    const comingSoon = mapSteamFeaturedItems(steamFeatured.coming_soon?.items).slice(0, 18).map(enrich);
-    const specials = mapSteamFeaturedItems(steamFeatured.specials?.items).slice(0, 18).map(enrich);
+  const LIVE_CATEGORY_ROWS: Array<{
+    id: string;
+    title: string;
+    subtitle: string;
+    sort: 'popular' | 'rating' | 'newest' | 'title';
+    genre?: string;
+  }> = [
+    { id: 'popular', title: 'Most Popular Games', subtitle: 'Top-played games across the entire catalog', sort: 'popular' },
+    { id: 'top_rated', title: 'Highest Rated Games', subtitle: 'Critically acclaimed community favorites', sort: 'rating' },
+    { id: 'open_world', title: 'Open World & Exploration', subtitle: 'Massive worlds to lose yourself in', sort: 'popular', genre: 'Open World' },
+    { id: 'rpg', title: 'Top RPGs', subtitle: 'Deep progression, quests, and character builds', sort: 'popular', genre: 'RPG' },
+    { id: 'fps', title: 'FPS & Action Shooters', subtitle: 'Fast-paced gunplay and tactical shooters', sort: 'popular', genre: 'FPS' },
+    { id: 'coop', title: 'Co-op & Multiplayer', subtitle: 'Best games to play with friends', sort: 'popular', genre: 'Co-op' },
+    { id: 'survival', title: 'Survival & Crafting', subtitle: 'Gather, build, and stay alive', sort: 'popular', genre: 'Survival' },
+    { id: 'horror', title: 'Horror & Thriller', subtitle: 'Atmospheric scares and survival horror', sort: 'popular', genre: 'Horror' },
+    { id: 'strategy', title: 'Strategy & Simulation', subtitle: 'Command empires, factories, and colonies', sort: 'popular', genre: 'Strategy' },
+    { id: 'story_rich', title: 'Story-Rich Masterpieces', subtitle: 'Unforgettable narratives and choices', sort: 'rating', genre: 'Story Rich' },
+    { id: 'racing', title: 'Racing & Driving', subtitle: 'Arcade racers and realistic sims', sort: 'popular', genre: 'Racing' },
+  ];
 
-    if (topSellers.length > 0) {
-      sections.push({
-        id: 'top_sellers',
-        title: 'Top Sellers on Steam',
-        subtitle: 'Live store chart updated continuously',
-        items: topSellers,
-      });
+  const liveRowsById = new Map<string, CatalogResponse>();
+  if (!isOfflineMode()) {
+    // Batch into two parallel waves to be gentle on Steam Store rate limits
+    const firstWave = LIVE_CATEGORY_ROWS.slice(0, 6);
+    const secondWave = LIVE_CATEGORY_ROWS.slice(6);
+    for (const wave of [firstWave, secondWave]) {
+      const settled = await Promise.allSettled(
+        wave.map(async (row) => {
+          const data = await browseCatalog(db, config, {
+            page: 1,
+            pageSize: 16,
+            sort: row.sort,
+            genre: row.genre,
+          });
+          return { id: row.id, data };
+        })
+      );
+      for (const r of settled) {
+        if (r.status === 'fulfilled' && r.value.data.items.length > 0) {
+          liveRowsById.set(r.value.id, r.value.data);
+          if (r.value.id === 'popular' && r.value.data.totalCount > 0) {
+            totalCatalogCount = r.value.data.totalCount;
+          }
+        }
+      }
     }
-    if (newReleases.length > 0) {
-      sections.push({
-        id: 'new_releases',
-        title: 'New & Trending Releases',
-        subtitle: 'Just launched across PC',
-        items: newReleases,
-      });
-    }
-    if (specials.length > 0) {
-      sections.push({
-        id: 'specials',
-        title: 'Featured & Popular',
-        subtitle: 'Highlighted titles and current deals',
-        items: specials,
-      });
-    }
-    if (comingSoon.length > 0) {
-      sections.push({
-        id: 'coming_soon',
-        title: 'Coming Soon',
-        subtitle: 'Upcoming releases you can request ahead of launch',
-        items: comingSoon,
-      });
+  }
+
+  const pushLiveRow = (id: string) => {
+    const def = LIVE_CATEGORY_ROWS.find((r) => r.id === id);
+    const cat = liveRowsById.get(id);
+    if (!def || !cat || cat.items.length === 0) return;
+    sections.push({
+      id: def.id,
+      title: def.title,
+      subtitle: def.subtitle,
+      browseSort: def.sort,
+      browseGenre: def.genre,
+      items: cat.items,
+    });
+  };
+
+  if (steamFeatured || liveRowsById.size > 0) {
+    pushLiveRow('popular');
+
+    if (steamFeatured) {
+      const topSellers = mapSteamFeaturedItems(steamFeatured.top_sellers?.items).map(enrich);
+      const newReleases = mapSteamFeaturedItems(steamFeatured.new_releases?.items).slice(0, 18).map(enrich);
+      const comingSoon = mapSteamFeaturedItems(steamFeatured.coming_soon?.items).slice(0, 18).map(enrich);
+
+      if (topSellers.length > 0) {
+        sections.push({
+          id: 'top_sellers',
+          title: 'Top Sellers on Steam',
+          subtitle: 'Live store chart updated continuously',
+          browseSort: 'popular',
+          items: topSellers,
+        });
+      }
+      if (newReleases.length > 0) {
+        sections.push({
+          id: 'new_releases',
+          title: 'New & Trending Releases',
+          subtitle: 'Just launched across PC',
+          browseSort: 'newest',
+          items: newReleases,
+        });
+      }
+      pushLiveRow('top_rated');
+      pushLiveRow('open_world');
+      pushLiveRow('rpg');
+      pushLiveRow('fps');
+      pushLiveRow('coop');
+      pushLiveRow('survival');
+      pushLiveRow('horror');
+      pushLiveRow('strategy');
+      pushLiveRow('story_rich');
+      pushLiveRow('racing');
+      if (comingSoon.length > 0) {
+        sections.push({
+          id: 'coming_soon',
+          title: 'Coming Soon',
+          subtitle: 'Upcoming releases you can request ahead of launch',
+          browseSort: 'newest',
+          items: comingSoon,
+        });
+      }
+    } else {
+      for (const row of LIVE_CATEGORY_ROWS.slice(1)) {
+        pushLiveRow(row.id);
+      }
     }
   } else {
     sections.push({
       id: 'trending',
       title: 'Trending Now',
       subtitle: 'Most requested and highest-rated games',
+      browseSort: 'popular',
       items: pick([
         'baldurs-gate-3',
         'elden-ring',
@@ -1125,6 +1204,7 @@ export async function getDiscoverFeed(db: PlayarrDB, config: AppConfig): Promise
       id: 'upcoming',
       title: 'Upcoming & Recent Releases',
       subtitle: 'Fresh releases and anticipated sequels',
+      browseSort: 'newest',
       items: builtinEnriched
         .filter((i) => (i.releaseDate || '') >= '2024-01-01')
         .sort((a, b) => (b.releaseDate || '').localeCompare(a.releaseDate || '')),
@@ -1135,6 +1215,7 @@ export async function getDiscoverFeed(db: PlayarrDB, config: AppConfig): Promise
     id: 'indie',
     title: 'Acclaimed Indie & Roguelikes',
     subtitle: 'Top-rated indie gems across PC and Switch',
+    browseGenre: 'Roguelike',
     items: builtinEnriched.filter(
       (i) => i.genres.includes('Indie') || i.genres.includes('Roguelike')
     ),
@@ -1143,6 +1224,7 @@ export async function getDiscoverFeed(db: PlayarrDB, config: AppConfig): Promise
     id: 'retro',
     title: 'Retro & Console Classics',
     subtitle: 'Timeless masterpieces preserved for posterity',
+    browseGenre: 'Retro',
     items: builtinEnriched.filter(
       (i) =>
         i.genres.includes('Retro') ||
@@ -1153,18 +1235,20 @@ export async function getDiscoverFeed(db: PlayarrDB, config: AppConfig): Promise
 
   const featured = pick(['baldurs-gate-3', 'elden-ring', 'cyberpunk-2077', 'hades-ii']);
 
-  const genreCounts = new Map<string, number>();
+  const curatedGenreCounts = new Map<string, number>();
   for (const item of builtinEnriched) {
     for (const genre of item.genres) {
-      genreCounts.set(genre, (genreCounts.get(genre) || 0) + 1);
+      curatedGenreCounts.set(genre, (curatedGenreCounts.get(genre) || 0) + 1);
     }
   }
-  const genres = Array.from(genreCounts.entries())
-    .map(([name, count]) => ({ name, count }))
-    .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+  const genres = CATALOG_GENRES.map((g) => ({
+    name: g.name,
+    count: curatedGenreCounts.get(g.name) || 0,
+  }));
 
   return {
-    mode: isIgdbConfigured(db, config) ? 'igdb' : steamFeatured ? 'live' : 'catalog',
+    mode: isIgdbConfigured(db, config) ? 'igdb' : steamFeatured || liveRowsById.size > 0 ? 'live' : 'catalog',
+    totalCatalogCount,
     featured,
     sections,
     genres,
@@ -1175,21 +1259,38 @@ export const CATALOG_GENRES: Array<{ name: string; tagId: number }> = [
   { name: 'Action', tagId: 19 },
   { name: 'Adventure', tagId: 21 },
   { name: 'RPG', tagId: 122 },
+  { name: 'Action RPG', tagId: 4231 },
+  { name: 'JRPG', tagId: 4434 },
   { name: 'Strategy', tagId: 9 },
+  { name: 'Turn-Based Strategy', tagId: 1741 },
+  { name: 'RTS', tagId: 1676 },
   { name: 'Indie', tagId: 492 },
   { name: 'Simulation', tagId: 599 },
+  { name: 'City Builder', tagId: 4328 },
+  { name: 'Base Building', tagId: 7332 },
   { name: 'Roguelike', tagId: 1716 },
+  { name: 'Deckbuilder', tagId: 1091588 },
   { name: 'Metroidvania', tagId: 1628 },
+  { name: 'Soulslike', tagId: 29482 },
   { name: 'Platformer', tagId: 1625 },
+  { name: 'FPS', tagId: 1663 },
   { name: 'Shooter', tagId: 1774 },
-  { name: 'Sci-Fi', tagId: 3942 },
-  { name: 'Horror', tagId: 1667 },
   { name: 'Open World', tagId: 1695 },
-  { name: 'Co-op', tagId: 1685 },
   { name: 'Survival', tagId: 1662 },
+  { name: 'Horror', tagId: 1667 },
+  { name: 'Sci-Fi', tagId: 3942 },
+  { name: 'Cyberpunk', tagId: 4115 },
+  { name: 'Fantasy', tagId: 1684 },
+  { name: 'Co-op', tagId: 1685 },
+  { name: 'Multiplayer', tagId: 3859 },
+  { name: 'Story Rich', tagId: 1742 },
   { name: 'Puzzle', tagId: 1664 },
+  { name: 'Stealth', tagId: 1687 },
+  { name: 'Fighting', tagId: 1743 },
   { name: 'Racing', tagId: 699 },
   { name: 'Sports', tagId: 701 },
+  { name: 'Sandbox', tagId: 3810 },
+  { name: 'VR', tagId: 21978 },
   { name: 'Retro', tagId: 4004 },
 ];
 

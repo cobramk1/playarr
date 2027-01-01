@@ -386,6 +386,8 @@ async function main() {
     const discover = await discoverRes.json();
     assert.ok(discover.featured.length >= 1, 'Expected featured spotlight games');
     assert.ok(discover.sections.length >= 3, 'Expected discover sections');
+    assert.ok(discover.totalCatalogCount >= 20, 'Expected totalCatalogCount >= 20');
+    assert.ok(discover.genres.length >= 30, `Expected 30+ categories, got ${discover.genres.length}`);
     const allDiscoverItems = discover.sections.flatMap((s) => s.items);
     const hkDiscover = allDiscoverItems.find((i) => i.slug === 'hollow-knight');
     assert.ok(hkDiscover, 'Expected Hollow Knight in discover feed');
