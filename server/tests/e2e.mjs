@@ -507,6 +507,34 @@ async function main() {
     const prowTest = await prowTestRes.json();
     assert.equal(prowTest.ok, true);
 
+    // Scheme-less URL should normalize to http://
+    const noSchemeRes = await fetch(`${baseUrl}/api/v1/prowlarr/test`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        url: mockProwlarr.url.replace(/^http:\/\//, ''),
+        apiKey: 'prowlarr-test-key',
+      }),
+    });
+    const noScheme = await noSchemeRes.json();
+    assert.equal(noScheme.ok, true, `Expected scheme-less URL to succeed, got: ${noScheme.message}`);
+
+    // Unreachable localhost should return actionable ECONNREFUSED diagnostic (not bare "fetch failed")
+    const closedPort = await getFreePort();
+    const badProwRes = await fetch(`${baseUrl}/api/v1/prowlarr/test`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        url: `http://127.0.0.1:${closedPort}`,
+        apiKey: 'prowlarr-test-key',
+      }),
+    });
+    const badProw = await badProwRes.json();
+    assert.equal(badProw.ok, false);
+    assert.match(badProw.message, /ECONNREFUSED/i);
+    assert.match(badProw.message, /localhost/i);
+    console.log('✓ Fetch error diagnostics & URL normalization verified');
+
     const prowSyncRes = await fetch(`${baseUrl}/api/v1/prowlarr/sync`, { method: 'POST' });
     assert.equal(prowSyncRes.status, 200);
     const prowSync = await prowSyncRes.json();

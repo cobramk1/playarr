@@ -453,9 +453,12 @@ export function DownloadClientsSettings({
                       <input
                         value={form.host}
                         onChange={(e) => setForm({ ...form, host: e.target.value })}
-                        placeholder="localhost or qbittorrent"
+                        placeholder="192.168.1.x or qbittorrent"
                         className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-xs text-white"
                       />
+                      <p className="mt-1 text-[10px] text-slate-500">
+                        In Docker/Portainer: use server LAN IP, <code className="text-slate-400">host.docker.internal</code>, or container name on a shared network (not <code className="text-slate-400">localhost</code>).
+                      </p>
                     </div>
                     <div>
                       <label className="mb-1 block text-xs text-slate-300">Port</label>

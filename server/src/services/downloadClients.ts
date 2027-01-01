@@ -3,6 +3,7 @@ import path from 'node:path';
 import type { AppConfig } from '../config.js';
 import type { PlayarrDB } from '../db.js';
 import type { ReleaseProtocol } from './indexers.js';
+import { formatFetchError } from './netError.js';
 import { sanitizeSegment } from './storage.js';
 
 export type DownloadClientImplementation =
@@ -50,10 +51,31 @@ export interface GrabResult {
 }
 
 function buildClientBaseUrl(client: DownloadClientConfig): string {
-  const scheme = client.useSsl ? 'https' : 'http';
+  let scheme = client.useSsl ? 'https' : 'http';
+  let rawHost = (client.host || '').trim();
+  let port = client.port;
+
+  // Handle users accidentally pasting a full URL (e.g. http://192.168.1.10:8080/path) into Host
+  const schemeMatch = rawHost.match(/^(https?):\/\//i);
+  if (schemeMatch) {
+    scheme = schemeMatch[1].toLowerCase();
+    rawHost = rawHost.replace(/^https?:\/\//i, '');
+  }
+  rawHost = rawHost.split('/')[0].trim();
+
+  // Strip embedded :port if present
+  const colonIdx = rawHost.lastIndexOf(':');
+  if (colonIdx > 0 && !rawHost.includes(']')) {
+    const maybePort = Number.parseInt(rawHost.slice(colonIdx + 1), 10);
+    if (Number.isFinite(maybePort) && maybePort > 0 && maybePort <= 65535) {
+      if (!port) port = maybePort;
+      rawHost = rawHost.slice(0, colonIdx);
+    }
+  }
+
   const base = (client.urlBase || '').trim().replace(/^\/+|\/+$/g, '');
   const prefix = base ? `/${base}` : '';
-  return `${scheme}://${client.host.trim()}:${client.port}${prefix}`;
+  return `${scheme}://${rawHost}:${port}${prefix}`;
 }
 
 function basicAuthHeader(username: string, password: string): Record<string, string> {
@@ -195,7 +217,7 @@ export async function testDownloadClient(
   } catch (err) {
     return {
       ok: false,
-      message: err instanceof Error ? err.message : 'Connection failed',
+      message: formatFetchError(err, client.implementation === 'blackhole' ? client.downloadDir : buildClientBaseUrl(client)),
     };
   }
 }
@@ -240,6 +262,18 @@ export async function sendToDownloadClient(
   }
 
   const baseUrl = buildClientBaseUrl(client);
+  try {
+    return await dispatchToHttpClient(client, baseUrl, req);
+  } catch (err) {
+    throw new Error(formatFetchError(err, baseUrl));
+  }
+}
+
+async function dispatchToHttpClient(
+  client: DownloadClientConfig,
+  baseUrl: string,
+  req: GrabRequest
+): Promise<GrabResult> {
 
   if (client.implementation === 'qbittorrent') {
     const cookie = await qbittorrentLogin(baseUrl, client.username, client.password);

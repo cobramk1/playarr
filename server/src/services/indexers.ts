@@ -1,5 +1,6 @@
 import type { AppConfig } from '../config.js';
 import type { PlayarrDB } from '../db.js';
+import { formatFetchError, normalizeHttpUrl } from './netError.js';
 import { getProwlarrConfig, searchProwlarrDirect } from './prowlarr.js';
 import { parseFilename, type ParsedFilename } from './storage.js';
 
@@ -143,7 +144,7 @@ function parseRssXml(xml: string): RawReleaseItem[] {
 }
 
 function buildApiUrl(baseUrl: string, params: Record<string, string | undefined>): string {
-  const url = new URL(baseUrl);
+  const url = new URL(normalizeHttpUrl(baseUrl));
   for (const [k, v] of Object.entries(params)) {
     if (v !== undefined && v !== '') {
       url.searchParams.set(k, v);
@@ -154,16 +155,15 @@ function buildApiUrl(baseUrl: string, params: Record<string, string | undefined>
 
 export async function testIndexer(indexer: IndexerConfig): Promise<IndexerTestResult> {
   const started = Date.now();
+  let testUrl = normalizeHttpUrl(indexer.baseUrl);
   try {
-    const trimmed = indexer.baseUrl.trim();
-    if (!trimmed) {
+    if (!testUrl) {
       return { ok: false, message: 'Base URL is required', latencyMs: 0 };
     }
-    let testUrl = trimmed;
     const headers: Record<string, string> = {};
 
     if (indexer.implementation === 'torznab' || indexer.implementation === 'newznab') {
-      testUrl = buildApiUrl(trimmed, {
+      testUrl = buildApiUrl(testUrl, {
         t: 'caps',
         apikey: indexer.apiKey || undefined,
       });
@@ -173,7 +173,7 @@ export async function testIndexer(indexer: IndexerConfig): Promise<IndexerTestRe
 
     const res = await fetch(testUrl, {
       headers,
-      signal: AbortSignal.timeout(10000),
+      signal: AbortSignal.timeout(12000),
     });
     const latencyMs = Date.now() - started;
 
@@ -215,7 +215,7 @@ export async function testIndexer(indexer: IndexerConfig): Promise<IndexerTestRe
   } catch (err) {
     return {
       ok: false,
-      message: err instanceof Error ? err.message : 'Connection failed',
+      message: formatFetchError(err, testUrl),
       latencyMs: Date.now() - started,
     };
   }
@@ -353,7 +353,7 @@ export async function searchIndexers(
 
   const settledPromise = Promise.allSettled(
     rows.map(async (row) => {
-      let url = row.base_url.trim();
+      let url = normalizeHttpUrl(row.base_url);
       const headers: Record<string, string> = {};
 
       if (row.implementation === 'torznab' || row.implementation === 'newznab') {
@@ -371,10 +371,15 @@ export async function searchIndexers(
         if (row.api_key) headers['X-Api-Key'] = row.api_key;
       }
 
-      const res = await fetch(url, {
-        headers,
-        signal: AbortSignal.timeout(10000),
-      });
+      let res: Response;
+      try {
+        res = await fetch(url, {
+          headers,
+          signal: AbortSignal.timeout(20000),
+        });
+      } catch (err) {
+        throw new Error(formatFetchError(err, normalizeHttpUrl(row.base_url)));
+      }
       if (!res.ok) {
         throw new Error(`HTTP ${res.status}`);
       }

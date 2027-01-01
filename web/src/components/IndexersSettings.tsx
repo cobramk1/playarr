@@ -303,6 +303,11 @@ export function IndexersSettings({
               placeholder="http://prowlarr:9696"
               className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-xs text-white focus:border-indigo-500 focus:outline-none"
             />
+            <p className="mt-1 text-[10px] text-slate-500">
+              In Docker/Portainer: avoid <code className="text-slate-400">localhost</code> — use your server LAN IP (e.g.{' '}
+              <code className="text-slate-400">http://192.168.1.x:9696</code>),{' '}
+              <code className="text-slate-400">http://host.docker.internal:9696</code>, or the container name on a shared Docker network.
+            </p>
           </div>
           <div>
             <label className="mb-1 block text-xs text-slate-300">Categories</label>

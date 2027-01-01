@@ -5,6 +5,8 @@ services:
     # build: .
     container_name: playarr
     restart: unless-stopped
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     ports:
       - "${PLAYARR_PORT:-8787}:8787"
     environment:

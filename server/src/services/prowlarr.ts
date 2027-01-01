@@ -1,6 +1,7 @@
 import type { AppConfig } from '../config.js';
 import { getSetting, logHistory, type PlayarrDB } from '../db.js';
 import { scoreRelease, type QualityProfileRow, type ReleaseCandidate, type ReleaseProtocol } from './indexers.js';
+import { formatFetchError, normalizeHttpUrl } from './netError.js';
 import { parseFilename } from './storage.js';
 
 export interface ProwlarrConfig {
@@ -13,7 +14,7 @@ export interface ProwlarrConfig {
 }
 
 export function cleanBaseUrl(rawUrl: string): string {
-  return rawUrl.trim().replace(/\/+$/, '');
+  return normalizeHttpUrl(rawUrl, /\/api\/v1$/i);
 }
 
 export function getProwlarrConfig(db: PlayarrDB, config: AppConfig): ProwlarrConfig {
@@ -45,13 +46,14 @@ export async function testProwlarr(
     return { ok: false, message: 'Prowlarr API Key is required' };
   }
 
+  const testUrl = `${baseUrl}/api/v1/system/status`;
   try {
-    const res = await fetch(`${baseUrl}/api/v1/system/status`, {
+    const res = await fetch(testUrl, {
       headers: { 'X-Api-Key': apiKey.trim() },
       signal: AbortSignal.timeout(10000),
     });
     if (!res.ok) {
-      return { ok: false, message: `Prowlarr returned HTTP ${res.status}` };
+      return { ok: false, message: `Prowlarr returned HTTP ${res.status} (${testUrl})` };
     }
     const data = (await res.json()) as { appName?: string; version?: string };
     const appName = data.appName || 'Prowlarr';
@@ -65,7 +67,7 @@ export async function testProwlarr(
   } catch (err) {
     return {
       ok: false,
-      message: err instanceof Error ? err.message : 'Could not connect to Prowlarr',
+      message: formatFetchError(err, testUrl),
     };
   }
 }
@@ -85,10 +87,16 @@ export async function syncProwlarrIndexers(
   defaultCategories = '1000,4050'
 ): Promise<{ synced: number; created: number; updated: number; total: number }> {
   const baseUrl = cleanBaseUrl(rawUrl);
-  const res = await fetch(`${baseUrl}/api/v1/indexer`, {
-    headers: { 'X-Api-Key': apiKey.trim() },
-    signal: AbortSignal.timeout(12000),
-  });
+  const indexerUrl = `${baseUrl}/api/v1/indexer`;
+  let res: Response;
+  try {
+    res = await fetch(indexerUrl, {
+      headers: { 'X-Api-Key': apiKey.trim() },
+      signal: AbortSignal.timeout(15000),
+    });
+  } catch (err) {
+    throw new Error(formatFetchError(err, indexerUrl));
+  }
   if (!res.ok) {
     throw new Error(`Prowlarr /api/v1/indexer returned HTTP ${res.status}`);
   }
@@ -176,10 +184,15 @@ export async function searchProwlarrDirect(
     url.searchParams.append('categories', cat);
   }
 
-  const res = await fetch(url, {
-    headers: { 'X-Api-Key': prow.apiKey },
-    signal: AbortSignal.timeout(12000),
-  });
+  let res: Response;
+  try {
+    res = await fetch(url, {
+      headers: { 'X-Api-Key': prow.apiKey },
+      signal: AbortSignal.timeout(25000),
+    });
+  } catch (err) {
+    throw new Error(formatFetchError(err, `${prow.url}/api/v1/search`));
+  }
   if (!res.ok) {
     throw new Error(`Prowlarr search returned HTTP ${res.status}`);
   }
