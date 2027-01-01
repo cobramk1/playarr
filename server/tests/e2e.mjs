@@ -324,6 +324,77 @@ async function main() {
     assert.ok(historyAfter.some((e) => e.eventType === 'release_grabbed'));
     console.log('✓ POST /api/v1/releases/grab wrote magnet to blackhole and logged queue/history');
 
+    // 13. Seerr-style Discover feed & Game Requests lifecycle
+    const discoverRes = await fetch(`${baseUrl}/api/v1/discover`);
+    assert.equal(discoverRes.status, 200);
+    const discover = await discoverRes.json();
+    assert.ok(discover.featured.length >= 1, 'Expected featured spotlight games');
+    assert.ok(discover.sections.length >= 3, 'Expected discover sections');
+    const allDiscoverItems = discover.sections.flatMap((s) => s.items);
+    const hkDiscover = allDiscoverItems.find((i) => i.slug === 'hollow-knight');
+    assert.ok(hkDiscover, 'Expected Hollow Knight in discover feed');
+    assert.equal(hkDiscover.inLibrary, true);
+    assert.equal(hkDiscover.libraryStatus, 'available');
+    assert.ok(hkDiscover.coverUrl && hkDiscover.coverUrl.startsWith('https://'), 'Expected real coverUrl');
+
+    // Request Hades -> approve -> verify game auto-added
+    const reqHadesRes = await fetch(`${baseUrl}/api/v1/requests`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        igdbId: 113112,
+        slug: 'hades',
+        title: 'Hades',
+        platforms: ['win64', 'macos', 'switch'],
+        requestedPlatforms: ['win64'],
+        requestedBy: 'Alex',
+        note: 'GOG edition please',
+      }),
+    });
+    assert.equal(reqHadesRes.status, 201);
+    const reqHades = await reqHadesRes.json();
+    assert.equal(reqHades.status, 'pending');
+
+    const reqList = await (await fetch(`${baseUrl}/api/v1/requests`)).json();
+    assert.ok(reqList.some((r) => r.id === reqHades.id));
+
+    const approveRes = await fetch(`${baseUrl}/api/v1/requests/${reqHades.id}/approve`, {
+      method: 'POST',
+    });
+    assert.equal(approveRes.status, 200);
+    const approved = await approveRes.json();
+    assert.equal(approved.status, 'approved');
+    assert.ok(approved.gameId, 'Expected approved request to link a created game');
+
+    const hadesGame = await (await fetch(`${baseUrl}/api/v1/games/${approved.gameId}`)).json();
+    assert.equal(hadesGame.title, 'Hades');
+
+    // Request Celeste -> decline with reason
+    const reqCelesteRes = await fetch(`${baseUrl}/api/v1/requests`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        igdbId: 26226,
+        slug: 'celeste',
+        title: 'Celeste',
+        platforms: ['win64', 'linux'],
+        requestedBy: 'Sam',
+      }),
+    });
+    assert.equal(reqCelesteRes.status, 201);
+    const reqCeleste = await reqCelesteRes.json();
+
+    const declineRes = await fetch(`${baseUrl}/api/v1/requests/${reqCeleste.id}/decline`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ reason: 'Already owned on console' }),
+    });
+    assert.equal(declineRes.status, 200);
+    const declined = await declineRes.json();
+    assert.equal(declined.status, 'declined');
+    assert.equal(declined.declineReason, 'Already owned on console');
+    console.log('✓ Discover feed, request creation, approve (auto-add game), and decline');
+
     console.log('\nAll Playarr E2E tests passed!');
   } catch (err) {
     console.error('E2E failure:', err);

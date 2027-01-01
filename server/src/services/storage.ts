@@ -270,11 +270,17 @@ export function recalculateGameStatus(db: PlayarrDB, gameId: number): string {
     }
   }
 
+  const now = new Date().toISOString();
   db.prepare('UPDATE games SET status = ?, updated_at = ? WHERE id = ?').run(
     status,
-    new Date().toISOString(),
+    now,
     gameId
   );
+  if (status === 'available') {
+    db.prepare(
+      "UPDATE game_requests SET status = 'available', updated_at = ? WHERE game_id = ? AND status = 'approved'"
+    ).run(now, gameId);
+  }
   return status;
 }
 

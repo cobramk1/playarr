@@ -65,8 +65,54 @@ export interface LookupGame {
   platforms: string[];
   coverUrl: string | null;
   heroUrl: string | null;
+  rating?: number;
   addons: Array<{ kind: 'dlc' | 'expansion' | 'extra'; title: string }>;
   source: 'igdb' | 'catalog';
+}
+
+export interface DiscoverItem extends LookupGame {
+  inLibrary: boolean;
+  gameId: number | null;
+  libraryStatus: string | null;
+  requestStatus: string | null;
+  requestId: number | null;
+}
+
+export interface DiscoverSection {
+  id: string;
+  title: string;
+  subtitle: string;
+  items: DiscoverItem[];
+}
+
+export interface DiscoverFeed {
+  mode: 'igdb' | 'catalog';
+  featured: DiscoverItem[];
+  sections: DiscoverSection[];
+  genres: Array<{ name: string; count: number }>;
+}
+
+export interface GameRequest {
+  id: number;
+  igdbId: number | null;
+  slug: string;
+  title: string;
+  releaseDate: string | null;
+  summary: string;
+  developer: string;
+  genres: string[];
+  platforms: string[];
+  requestedPlatforms: string[];
+  coverUrl: string | null;
+  heroUrl: string | null;
+  qualityProfileId: number | null;
+  requestedBy: string;
+  note: string;
+  status: 'pending' | 'approved' | 'available' | 'declined';
+  declineReason: string | null;
+  gameId: number | null;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface QualityProfile {
@@ -130,6 +176,8 @@ export interface SystemStatus {
     wantedTotal: number;
     indexers?: number;
     downloadClients?: number;
+    pendingRequests?: number;
+    totalRequests?: number;
   };
   storage: {
     totalSizeBytes: number;
@@ -367,6 +415,19 @@ export const api = {
       '/releases/grab',
       { method: 'POST', body: JSON.stringify(payload) }
     ),
+  getDiscover: () => request<DiscoverFeed>('/discover'),
+  getRequests: (status = 'all') =>
+    request<GameRequest[]>(`/requests${status && status !== 'all' ? `?status=${encodeURIComponent(status)}` : ''}`),
+  createRequest: (payload: Record<string, unknown>) =>
+    request<GameRequest>('/requests', { method: 'POST', body: JSON.stringify(payload) }),
+  approveRequest: (id: number) =>
+    request<GameRequest>(`/requests/${id}/approve`, { method: 'POST' }),
+  declineRequest: (id: number, reason?: string) =>
+    request<GameRequest>(`/requests/${id}/decline`, {
+      method: 'POST',
+      body: JSON.stringify({ reason: reason || '' }),
+    }),
+  deleteRequest: (id: number) => request<void>(`/requests/${id}`, { method: 'DELETE' }),
 };
 
 export interface WsEvent {

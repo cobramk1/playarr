@@ -152,12 +152,26 @@ export function SettingsPage({
               />
               Auto-create game entries for unknown watch-folder files
             </label>
+            <label className="flex items-center gap-2 text-sm text-slate-300">
+              <input
+                type="checkbox"
+                checked={settings.auto_approve_requests === 'true'}
+                onChange={(e) =>
+                  setSettings({
+                    ...settings,
+                    auto_approve_requests: e.target.checked ? 'true' : 'false',
+                  })
+                }
+              />
+              Auto-approve new game requests (add directly to Library)
+            </label>
             <button
               onClick={() =>
                 saveSettings({
                   naming_template: settings.naming_template,
                   watch_scan_interval_sec: settings.watch_scan_interval_sec,
                   auto_create_on_watch: settings.auto_create_on_watch,
+                  auto_approve_requests: settings.auto_approve_requests,
                 })
               }
               className="inline-flex items-center gap-2 rounded-lg bg-sky-600 px-4 py-2 text-sm font-semibold text-white hover:bg-sky-500"

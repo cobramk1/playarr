@@ -12,9 +12,38 @@ export interface LookupGame {
   platforms: string[];
   coverUrl: string | null;
   heroUrl: string | null;
+  rating?: number;
+  steamAppId?: number;
   addons: Array<{ kind: 'dlc' | 'expansion' | 'extra'; title: string }>;
   source: 'igdb' | 'catalog';
 }
+
+export interface DiscoverItem extends LookupGame {
+  inLibrary: boolean;
+  gameId: number | null;
+  libraryStatus: string | null;
+  requestStatus: string | null;
+  requestId: number | null;
+}
+
+export interface DiscoverSection {
+  id: string;
+  title: string;
+  subtitle: string;
+  items: DiscoverItem[];
+}
+
+export interface DiscoverFeed {
+  mode: 'igdb' | 'catalog';
+  featured: DiscoverItem[];
+  sections: DiscoverSection[];
+  genres: Array<{ name: string; count: number }>;
+}
+
+const steamCover = (appId: number) =>
+  `https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/${appId}/library_600x900_2x.jpg`;
+const steamHero = (appId: number) =>
+  `https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/${appId}/library_hero.jpg`;
 
 const BUILTIN_CATALOG: Omit<LookupGame, 'source'>[] = [
   {
@@ -26,8 +55,10 @@ const BUILTIN_CATALOG: Omit<LookupGame, 'source'>[] = [
     developer: 'Team Cherry',
     genres: ['Metroidvania', 'Platformer', 'Indie'],
     platforms: ['win64', 'linux', 'macos', 'switch'],
-    coverUrl: null,
-    heroUrl: null,
+    steamAppId: 367520,
+    rating: 96,
+    coverUrl: steamCover(367520),
+    heroUrl: steamHero(367520),
     addons: [
       { kind: 'dlc', title: 'Hidden Dreams' },
       { kind: 'dlc', title: 'The Grimm Troupe' },
@@ -44,8 +75,10 @@ const BUILTIN_CATALOG: Omit<LookupGame, 'source'>[] = [
     developer: 'Supergiant Games',
     genres: ['Roguelike', 'Action', 'RPG'],
     platforms: ['win64', 'macos', 'switch'],
-    coverUrl: null,
-    heroUrl: null,
+    steamAppId: 1145360,
+    rating: 95,
+    coverUrl: steamCover(1145360),
+    heroUrl: steamHero(1145360),
     addons: [{ kind: 'extra', title: 'Original Soundtrack' }],
   },
   {
@@ -57,8 +90,10 @@ const BUILTIN_CATALOG: Omit<LookupGame, 'source'>[] = [
     developer: 'Supergiant Games',
     genres: ['Roguelike', 'Action', 'RPG'],
     platforms: ['win64', 'macos', 'switch'],
-    coverUrl: null,
-    heroUrl: null,
+    steamAppId: 1145350,
+    rating: 95,
+    coverUrl: steamCover(1145350),
+    heroUrl: steamHero(1145350),
     addons: [],
   },
   {
@@ -70,8 +105,10 @@ const BUILTIN_CATALOG: Omit<LookupGame, 'source'>[] = [
     developer: 'ConcernedApe',
     genres: ['Simulation', 'RPG', 'Indie'],
     platforms: ['win64', 'linux', 'macos', 'switch'],
-    coverUrl: null,
-    heroUrl: null,
+    steamAppId: 413150,
+    rating: 98,
+    coverUrl: steamCover(413150),
+    heroUrl: steamHero(413150),
     addons: [{ kind: 'extra', title: 'Original Soundtrack' }],
   },
   {
@@ -83,8 +120,10 @@ const BUILTIN_CATALOG: Omit<LookupGame, 'source'>[] = [
     developer: 'Larian Studios',
     genres: ['RPG', 'Strategy', 'Adventure'],
     platforms: ['win64', 'macos'],
-    coverUrl: null,
-    heroUrl: null,
+    steamAppId: 1086940,
+    rating: 96,
+    coverUrl: steamCover(1086940),
+    heroUrl: steamHero(1086940),
     addons: [{ kind: 'dlc', title: 'Digital Deluxe Pack' }],
   },
   {
@@ -96,8 +135,10 @@ const BUILTIN_CATALOG: Omit<LookupGame, 'source'>[] = [
     developer: 'CD Projekt Red',
     genres: ['RPG', 'Action', 'Sci-Fi'],
     platforms: ['win64'],
-    coverUrl: null,
-    heroUrl: null,
+    steamAppId: 1091500,
+    rating: 89,
+    coverUrl: steamCover(1091500),
+    heroUrl: steamHero(1091500),
     addons: [{ kind: 'expansion', title: 'Phantom Liberty' }],
   },
   {
@@ -109,8 +150,10 @@ const BUILTIN_CATALOG: Omit<LookupGame, 'source'>[] = [
     developer: 'Maddy Makes Games',
     genres: ['Platformer', 'Indie'],
     platforms: ['win64', 'linux', 'macos', 'switch'],
-    coverUrl: null,
-    heroUrl: null,
+    steamAppId: 504230,
+    rating: 97,
+    coverUrl: steamCover(504230),
+    heroUrl: steamHero(504230),
     addons: [{ kind: 'dlc', title: 'Farewell (Chapter 9)' }],
   },
   {
@@ -122,8 +165,10 @@ const BUILTIN_CATALOG: Omit<LookupGame, 'source'>[] = [
     developer: 'ZA/UM',
     genres: ['RPG', 'Indie', 'Narrative'],
     platforms: ['win64', 'macos', 'switch'],
-    coverUrl: null,
-    heroUrl: null,
+    steamAppId: 632470,
+    rating: 94,
+    coverUrl: steamCover(632470),
+    heroUrl: steamHero(632470),
     addons: [{ kind: 'extra', title: 'The Final Cut Artbook & OST' }],
   },
   {
@@ -135,8 +180,10 @@ const BUILTIN_CATALOG: Omit<LookupGame, 'source'>[] = [
     developer: 'Wube Software',
     genres: ['Strategy', 'Simulation', 'Automation'],
     platforms: ['win64', 'linux', 'macos', 'switch'],
-    coverUrl: null,
-    heroUrl: null,
+    steamAppId: 427520,
+    rating: 97,
+    coverUrl: steamCover(427520),
+    heroUrl: steamHero(427520),
     addons: [{ kind: 'expansion', title: 'Space Age' }],
   },
   {
@@ -148,8 +195,10 @@ const BUILTIN_CATALOG: Omit<LookupGame, 'source'>[] = [
     developer: 'FromSoftware',
     genres: ['Action', 'RPG', 'Soulslike'],
     platforms: ['win64'],
-    coverUrl: null,
-    heroUrl: null,
+    steamAppId: 1245620,
+    rating: 95,
+    coverUrl: steamCover(1245620),
+    heroUrl: steamHero(1245620),
     addons: [{ kind: 'expansion', title: 'Shadow of the Erdtree' }],
   },
   {
@@ -161,8 +210,10 @@ const BUILTIN_CATALOG: Omit<LookupGame, 'source'>[] = [
     developer: 'CD Projekt Red',
     genres: ['RPG', 'Action', 'Adventure'],
     platforms: ['win64', 'switch'],
-    coverUrl: null,
-    heroUrl: null,
+    steamAppId: 292030,
+    rating: 96,
+    coverUrl: steamCover(292030),
+    heroUrl: steamHero(292030),
     addons: [
       { kind: 'expansion', title: 'Hearts of Stone' },
       { kind: 'expansion', title: 'Blood and Wine' },
@@ -177,8 +228,10 @@ const BUILTIN_CATALOG: Omit<LookupGame, 'source'>[] = [
     developer: 'Re-Logic',
     genres: ['Sandbox', 'Adventure', 'Indie'],
     platforms: ['win64', 'linux', 'macos', 'switch'],
-    coverUrl: null,
-    heroUrl: null,
+    steamAppId: 105600,
+    rating: 97,
+    coverUrl: steamCover(105600),
+    heroUrl: steamHero(105600),
     addons: [{ kind: 'extra', title: 'Official Soundtrack' }],
   },
   {
@@ -190,8 +243,10 @@ const BUILTIN_CATALOG: Omit<LookupGame, 'source'>[] = [
     developer: 'Unknown Worlds Entertainment',
     genres: ['Survival', 'Adventure', 'Sci-Fi'],
     platforms: ['win64', 'macos', 'switch'],
-    coverUrl: null,
-    heroUrl: null,
+    steamAppId: 264710,
+    rating: 96,
+    coverUrl: steamCover(264710),
+    heroUrl: steamHero(264710),
     addons: [],
   },
   {
@@ -203,8 +258,10 @@ const BUILTIN_CATALOG: Omit<LookupGame, 'source'>[] = [
     developer: 'Motion Twin',
     genres: ['Roguelike', 'Metroidvania', 'Action'],
     platforms: ['win64', 'linux', 'macos', 'switch'],
-    coverUrl: null,
-    heroUrl: null,
+    steamAppId: 588650,
+    rating: 95,
+    coverUrl: steamCover(588650),
+    heroUrl: steamHero(588650),
     addons: [
       { kind: 'dlc', title: 'The Bad Seed' },
       { kind: 'dlc', title: 'Fatal Falls' },
@@ -221,8 +278,10 @@ const BUILTIN_CATALOG: Omit<LookupGame, 'source'>[] = [
     developer: 'MegaCrit',
     genres: ['Deckbuilder', 'Roguelike', 'Strategy'],
     platforms: ['win64', 'linux', 'macos', 'switch'],
-    coverUrl: null,
-    heroUrl: null,
+    steamAppId: 646570,
+    rating: 97,
+    coverUrl: steamCover(646570),
+    heroUrl: steamHero(646570),
     addons: [],
   },
   {
@@ -234,8 +293,10 @@ const BUILTIN_CATALOG: Omit<LookupGame, 'source'>[] = [
     developer: 'Ludeon Studios',
     genres: ['Simulation', 'Strategy', 'Sci-Fi'],
     platforms: ['win64', 'linux', 'macos'],
-    coverUrl: null,
-    heroUrl: null,
+    steamAppId: 294100,
+    rating: 97,
+    coverUrl: steamCover(294100),
+    heroUrl: steamHero(294100),
     addons: [
       { kind: 'expansion', title: 'Royalty' },
       { kind: 'expansion', title: 'Ideology' },
@@ -252,8 +313,10 @@ const BUILTIN_CATALOG: Omit<LookupGame, 'source'>[] = [
     developer: 'LocalThunk',
     genres: ['Roguelike', 'Deckbuilder', 'Indie'],
     platforms: ['win64', 'macos', 'switch'],
-    coverUrl: null,
-    heroUrl: null,
+    steamAppId: 2379780,
+    rating: 97,
+    coverUrl: steamCover(2379780),
+    heroUrl: steamHero(2379780),
     addons: [],
   },
   {
@@ -265,8 +328,10 @@ const BUILTIN_CATALOG: Omit<LookupGame, 'source'>[] = [
     developer: 'Mobius Digital',
     genres: ['Adventure', 'Exploration', 'Puzzle'],
     platforms: ['win64', 'switch'],
-    coverUrl: null,
-    heroUrl: null,
+    steamAppId: 753640,
+    rating: 95,
+    coverUrl: steamCover(753640),
+    heroUrl: steamHero(753640),
     addons: [{ kind: 'expansion', title: 'Echoes of the Eye' }],
   },
   {
@@ -278,8 +343,10 @@ const BUILTIN_CATALOG: Omit<LookupGame, 'source'>[] = [
     developer: 'Valve',
     genres: ['Puzzle', 'Sci-Fi', 'Action'],
     platforms: ['win64', 'linux', 'macos', 'switch'],
-    coverUrl: null,
-    heroUrl: null,
+    steamAppId: 620,
+    rating: 98,
+    coverUrl: steamCover(620),
+    heroUrl: steamHero(620),
     addons: [{ kind: 'dlc', title: 'Peer Review' }],
   },
   {
@@ -291,8 +358,10 @@ const BUILTIN_CATALOG: Omit<LookupGame, 'source'>[] = [
     developer: 'Valve',
     genres: ['Shooter', 'Sci-Fi', 'Action'],
     platforms: ['win64', 'linux'],
-    coverUrl: null,
-    heroUrl: null,
+    steamAppId: 220,
+    rating: 97,
+    coverUrl: steamCover(220),
+    heroUrl: steamHero(220),
     addons: [
       { kind: 'expansion', title: 'Episode One' },
       { kind: 'expansion', title: 'Episode Two' },
@@ -307,8 +376,10 @@ const BUILTIN_CATALOG: Omit<LookupGame, 'source'>[] = [
     developer: 'Square',
     genres: ['RPG', 'Retro', 'Adventure'],
     platforms: ['snes', 'ps1', 'nds', 'win64'],
-    coverUrl: null,
-    heroUrl: null,
+    steamAppId: 613830,
+    rating: 96,
+    coverUrl: steamCover(613830),
+    heroUrl: steamHero(613830),
     addons: [],
   },
   {
@@ -320,6 +391,7 @@ const BUILTIN_CATALOG: Omit<LookupGame, 'source'>[] = [
     developer: 'Nintendo R&D1',
     genres: ['Metroidvania', 'Retro', 'Action'],
     platforms: ['snes'],
+    rating: 96,
     coverUrl: null,
     heroUrl: null,
     addons: [],
@@ -333,6 +405,7 @@ const BUILTIN_CATALOG: Omit<LookupGame, 'source'>[] = [
     developer: 'Team Ico',
     genres: ['Action', 'Adventure', 'Retro'],
     platforms: ['ps2'],
+    rating: 93,
     coverUrl: null,
     heroUrl: null,
     addons: [],
@@ -346,8 +419,10 @@ const BUILTIN_CATALOG: Omit<LookupGame, 'source'>[] = [
     developer: 'Team Cherry',
     genres: ['Metroidvania', 'Platformer', 'Indie'],
     platforms: ['win64', 'linux', 'macos', 'switch'],
-    coverUrl: null,
-    heroUrl: null,
+    steamAppId: 1030300,
+    rating: 96,
+    coverUrl: steamCover(1030300),
+    heroUrl: steamHero(1030300),
     addons: [],
   },
   {
@@ -359,8 +434,10 @@ const BUILTIN_CATALOG: Omit<LookupGame, 'source'>[] = [
     developer: 'Ghost Ship Games',
     genres: ['Shooter', 'Co-op', 'Sci-Fi'],
     platforms: ['win64'],
-    coverUrl: null,
-    heroUrl: null,
+    steamAppId: 548430,
+    rating: 97,
+    coverUrl: steamCover(548430),
+    heroUrl: steamHero(548430),
     addons: [],
   },
   {
@@ -372,8 +449,10 @@ const BUILTIN_CATALOG: Omit<LookupGame, 'source'>[] = [
     developer: 'MegaCrit',
     genres: ['Deckbuilder', 'Roguelike', 'Strategy'],
     platforms: ['win64', 'linux', 'macos'],
-    coverUrl: null,
-    heroUrl: null,
+    steamAppId: 2868840,
+    rating: 92,
+    coverUrl: steamCover(2868840),
+    heroUrl: steamHero(2868840),
     addons: [],
   },
 ];
@@ -434,6 +513,7 @@ interface IgdbGameResponse {
   slug?: string;
   summary?: string;
   first_release_date?: number;
+  total_rating?: number;
   genres?: Array<{ name: string }>;
   platforms?: Array<{ name: string }>;
   involved_companies?: Array<{ developer: boolean; company?: { name: string } }>;
@@ -460,7 +540,7 @@ export async function lookupGames(
     try {
       const token = await getIgdbAccessToken(clientId, clientSecret);
       const safeQuery = trimmed.replace(/"/g, '\\"');
-      const body = `search "${safeQuery}"; fields id,name,slug,summary,first_release_date,genres.name,platforms.name,involved_companies.developer,involved_companies.company.name,cover.image_id,artworks.image_id; limit 20;`;
+      const body = `search "${safeQuery}"; fields id,name,slug,summary,first_release_date,total_rating,genres.name,platforms.name,involved_companies.developer,involved_companies.company.name,cover.image_id,artworks.image_id; limit 20;`;
       const res = await fetch('https://api.igdb.com/v4/games', {
         method: 'POST',
         headers: {
@@ -494,6 +574,7 @@ export async function lookupGames(
           developer: dev,
           genres: (item.genres || []).map((g) => g.name),
           platforms: platforms.length > 0 ? platforms : ['win64'],
+          rating: item.total_rating ? Math.round(item.total_rating) : undefined,
           coverUrl: item.cover?.image_id
             ? `https://images.igdb.com/igdb/image/upload/t_cover_big/${item.cover.image_id}.jpg`
             : null,
@@ -534,4 +615,119 @@ function searchBuiltinCatalog(query: string): LookupGame[] {
       )
     : BUILTIN_CATALOG;
   return filtered.map((g) => ({ ...g, source: 'catalog' as const }));
+}
+
+export function getDiscoverFeed(db: PlayarrDB, config: AppConfig): DiscoverFeed {
+  const games = db
+    .prepare('SELECT id, igdb_id, slug, status FROM games')
+    .all() as Array<{ id: number; igdb_id: number | null; slug: string; status: string }>;
+  const requests = db
+    .prepare("SELECT id, igdb_id, slug, status, game_id FROM game_requests WHERE status IN ('pending', 'approved', 'available') ORDER BY id DESC")
+    .all() as Array<{
+      id: number;
+      igdb_id: number | null;
+      slug: string;
+      status: string;
+      game_id: number | null;
+    }>;
+
+  const gameByIgdb = new Map<number, { id: number; status: string }>();
+  const gameBySlug = new Map<string, { id: number; status: string }>();
+  for (const g of games) {
+    if (g.igdb_id !== null) gameByIgdb.set(g.igdb_id, { id: g.id, status: g.status });
+    gameBySlug.set(g.slug, { id: g.id, status: g.status });
+  }
+
+  const reqByIgdb = new Map<number, { id: number; status: string }>();
+  const reqBySlug = new Map<string, { id: number; status: string }>();
+  for (const r of requests) {
+    if (r.igdb_id !== null && !reqByIgdb.has(r.igdb_id)) {
+      reqByIgdb.set(r.igdb_id, { id: r.id, status: r.status });
+    }
+    if (!reqBySlug.has(r.slug)) {
+      reqBySlug.set(r.slug, { id: r.id, status: r.status });
+    }
+  }
+
+  const enriched: DiscoverItem[] = BUILTIN_CATALOG.map((g) => {
+    const matchedGame = gameByIgdb.get(g.igdbId) || gameBySlug.get(g.slug) || null;
+    const matchedReq = reqByIgdb.get(g.igdbId) || reqBySlug.get(g.slug) || null;
+    return {
+      ...g,
+      source: 'catalog',
+      inLibrary: Boolean(matchedGame),
+      gameId: matchedGame?.id ?? null,
+      libraryStatus: matchedGame?.status ?? null,
+      requestStatus: matchedReq?.status ?? null,
+      requestId: matchedReq?.id ?? null,
+    };
+  });
+
+  const bySlug = new Map(enriched.map((i) => [i.slug, i]));
+  const pick = (slugs: string[]) =>
+    slugs.map((s) => bySlug.get(s)).filter((x): x is DiscoverItem => Boolean(x));
+
+  const featured = pick(['baldurs-gate-3', 'elden-ring', 'cyberpunk-2077', 'hades-ii']);
+
+  const sections: DiscoverSection[] = [
+    {
+      id: 'trending',
+      title: 'Trending Now',
+      subtitle: 'Most requested and highest-rated games',
+      items: pick([
+        'baldurs-gate-3',
+        'elden-ring',
+        'hades-ii',
+        'balatro',
+        'cyberpunk-2077',
+        'hollow-knight',
+        'the-witcher-3-wild-hunt',
+        'deep-rock-galactic',
+      ]),
+    },
+    {
+      id: 'upcoming',
+      title: 'Upcoming & Recent Releases',
+      subtitle: 'Fresh releases and anticipated sequels',
+      items: enriched
+        .filter((i) => (i.releaseDate || '') >= '2024-01-01')
+        .sort((a, b) => (b.releaseDate || '').localeCompare(a.releaseDate || '')),
+    },
+    {
+      id: 'indie',
+      title: 'Acclaimed Indie & Roguelikes',
+      subtitle: 'Top-rated indie gems across PC and Switch',
+      items: enriched.filter(
+        (i) => i.genres.includes('Indie') || i.genres.includes('Roguelike')
+      ),
+    },
+    {
+      id: 'retro',
+      title: 'Retro & Classics',
+      subtitle: 'Timeless masterpieces preserved for posterity',
+      items: enriched.filter(
+        (i) =>
+          i.genres.includes('Retro') ||
+          i.platforms.some((p) => ['snes', 'ps1', 'ps2', 'nds', 'gba'].includes(p)) ||
+          (i.releaseDate || '') < '2012-01-01'
+      ),
+    },
+  ];
+
+  const genreCounts = new Map<string, number>();
+  for (const item of enriched) {
+    for (const genre of item.genres) {
+      genreCounts.set(genre, (genreCounts.get(genre) || 0) + 1);
+    }
+  }
+  const genres = Array.from(genreCounts.entries())
+    .map(([name, count]) => ({ name, count }))
+    .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+
+  return {
+    mode: isIgdbConfigured(db, config) ? 'igdb' : 'catalog',
+    featured,
+    sections,
+    genres,
+  };
 }

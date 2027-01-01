@@ -6,7 +6,8 @@ Playarr monitors your game library across PC and retro platforms, tracks base in
 
 ## Features
 
-- **Familiar *arr workflow**: Library grid/table view, Game Detail page, Calendar (`.ics` feed), Activity Queue & History, Wanted (Missing / Updates / Unverified), Settings, and Add Game lookup modal.
+- **Seerr-style Discover & Requests**: Integrated Overseerr/Jellyseerr-inspired **Discover** home screen with a rotating hero spotlight banner, horizontal box-art carousels (Trending, Upcoming & Recent, Acclaimed Indie, Retro & Classics), genre filters, global live search dropdown, and a **Requests** queue with Approve / Decline / Auto-Approve workflows.
+- **Familiar *arr workflow**: Library grid/table view, Game Detail page with hero backdrop, Calendar (`.ics` feed), Activity Queue & History, Wanted (Missing / Updates / Unverified), Settings, and Add Game lookup modal.
 - **Indexers & Download Clients**: Add Torznab (Prowlarr / Jackett), Newznab, RSS, or custom JSON API indexers, and send releases to qBittorrent, Transmission, SABnzbd, NZBGet, Aria2, or a Blackhole watch folder.
 - **Interactive Release Search & Grab**: Search enabled indexers directly from any game detail page, scored against the game's Quality Profile, and grab releases in one click.
 - **Zero-config SQLite database** (`node:sqlite` in WAL mode) — no separate database container required.
@@ -110,6 +111,10 @@ The end-to-end suite (`server/tests/e2e.mjs`) starts the compiled production ser
 | --- | --- |
 | `GET /health` | Liveness & DB status |
 | `GET /system/status` | Counts, paths, IGDB mode, version |
+| `GET /discover` | Seerr-style featured spotlight, carousels, and genres enriched with library/request status |
+| `GET/POST /requests` | List or submit game requests (supports auto-approve) |
+| `POST /requests/:id/approve` | Approve a request and add/monitor the game in Library |
+| `POST /requests/:id/decline`, `DELETE /requests/:id` | Decline or remove a request |
 | `GET /lookup?q=...` | Search IGDB v4 or built-in catalog |
 | `GET/POST /games` | List or add games |
 | `GET/PUT/DELETE /games/:id` | Manage a game |

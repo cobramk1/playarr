@@ -203,9 +203,19 @@ export function GameDetailPage({
         Back to Library
       </button>
 
-      {/* Header card */}
-      <div className="flex flex-col gap-6 rounded-2xl border border-slate-800 bg-slate-900/70 p-6 md:flex-row">
-        <div className="h-60 w-44 shrink-0 overflow-hidden rounded-xl border border-slate-700/60 shadow-lg">
+      {/* Header card with Seerr blurred hero backdrop */}
+      <div className="relative overflow-hidden rounded-2xl border border-slate-800 bg-slate-950 shadow-2xl">
+        {(game.heroUrl || game.coverUrl) && (
+          <img
+            src={game.heroUrl || game.coverUrl || ''}
+            alt=""
+            className="pointer-events-none absolute inset-0 h-full w-full object-cover opacity-30 blur-[2px] scale-105"
+          />
+        )}
+        <div className="pointer-events-none absolute inset-0 bg-gradient-to-r from-[#0b0f19]/95 via-[#0b0f19]/85 to-[#0b0f19]/60" />
+        <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#0b0f19] via-transparent to-transparent" />
+        <div className="relative flex flex-col gap-6 p-6 md:flex-row">
+        <div className="h-60 w-44 shrink-0 overflow-hidden rounded-xl border border-white/15 shadow-2xl">
           <PosterArtwork title={game.title} coverUrl={game.coverUrl} />
         </div>
         <div className="flex flex-1 flex-col gap-4">
@@ -304,6 +314,7 @@ export function GameDetailPage({
               </select>
             </label>
           </div>
+        </div>
         </div>
       </div>
 

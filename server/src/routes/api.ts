@@ -5,7 +5,7 @@ import { z } from 'zod';
 import type { AppConfig } from '../config.js';
 import { getSetting, getSettingsMap, logHistory, setSetting, type PlayarrDB } from '../db.js';
 import { broadcast } from '../events.js';
-import { isIgdbConfigured, lookupGames, slugify } from '../services/metadata.js';
+import { getDiscoverFeed, isIgdbConfigured, lookupGames, slugify } from '../services/metadata.js';
 import {
   searchIndexers,
   testIndexer,
@@ -249,6 +249,12 @@ export function createApiRouter(db: PlayarrDB, config: AppConfig): Router {
     const downloadClientsCount = (
       db.prepare('SELECT COUNT(*) AS c FROM download_clients').get() as { c: number }
     ).c;
+    const pendingRequestsCount = (
+      db.prepare("SELECT COUNT(*) AS c FROM game_requests WHERE status = 'pending'").get() as { c: number }
+    ).c;
+    const totalRequestsCount = (
+      db.prepare('SELECT COUNT(*) AS c FROM game_requests').get() as { c: number }
+    ).c;
 
     res.json({
       version: config.version,
@@ -264,6 +270,8 @@ export function createApiRouter(db: PlayarrDB, config: AppConfig): Router {
         wantedTotal: missingCount + updatesCount + unverifiedCount,
         indexers: indexersCount,
         downloadClients: downloadClientsCount,
+        pendingRequests: pendingRequestsCount,
+        totalRequests: totalRequestsCount,
       },
       storage: {
         totalSizeBytes,
@@ -904,6 +912,7 @@ export function createApiRouter(db: PlayarrDB, config: AppConfig): Router {
       'igdb_client_secret',
       'steamgriddb_api_key',
       'auto_create_on_watch',
+      'auto_approve_requests',
       'regenerate_api_key',
     ]);
     const body = req.body as Record<string, unknown>;
@@ -1417,6 +1426,303 @@ export function createApiRouter(db: PlayarrDB, config: AppConfig): Router {
       const msg = err instanceof Error ? err.message : 'Failed to send release to download client';
       res.status(502).json({ error: msg });
     }
+  });
+
+  // Discover Feed & Game Requests (Seerr-style)
+  function mapRequest(row: Record<string, unknown>) {
+    return {
+      id: row.id,
+      igdbId: row.igdb_id ?? null,
+      slug: row.slug,
+      title: row.title,
+      releaseDate: row.release_date || null,
+      summary: row.summary || '',
+      developer: row.developer || '',
+      genres: JSON.parse((row.genres_json as string) || '[]'),
+      platforms: JSON.parse((row.platforms_json as string) || '[]'),
+      requestedPlatforms: JSON.parse((row.requested_platforms_json as string) || '[]'),
+      coverUrl: row.cover_url || null,
+      heroUrl: row.hero_url || null,
+      qualityProfileId: row.quality_profile_id ?? null,
+      requestedBy: row.requested_by || 'Admin',
+      note: row.note || '',
+      status: row.status,
+      declineReason: row.decline_reason || null,
+      gameId: row.game_id ?? null,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+    };
+  }
+
+  function ensureGameForRequest(reqRow: Record<string, unknown>): { gameId: number; status: string } {
+    const igdbId = (reqRow.igdb_id as number | null) ?? null;
+    const slug = String(reqRow.slug || slugify(String(reqRow.title)));
+    let existing: { id: number; status: string } | undefined;
+    if (igdbId !== null) {
+      existing = db
+        .prepare('SELECT id, status FROM games WHERE igdb_id = ?')
+        .get(igdbId) as { id: number; status: string } | undefined;
+    }
+    if (!existing) {
+      existing = db
+        .prepare('SELECT id, status FROM games WHERE slug = ?')
+        .get(slug) as { id: number; status: string } | undefined;
+    }
+    if (existing) {
+      db.prepare('UPDATE games SET monitored = 1, updated_at = ? WHERE id = ?').run(
+        new Date().toISOString(),
+        existing.id
+      );
+      return { gameId: existing.id, status: existing.status };
+    }
+
+    const now = new Date().toISOString();
+    const defaultProfile = db
+      .prepare('SELECT id FROM quality_profiles ORDER BY id ASC LIMIT 1')
+      .get() as { id: number } | undefined;
+    const reqPlatforms = JSON.parse(String(reqRow.requested_platforms_json || '[]')) as string[];
+    const allPlatforms = JSON.parse(String(reqRow.platforms_json || '[]')) as string[];
+    const platforms = reqPlatforms.length > 0 ? reqPlatforms : allPlatforms.length > 0 ? allPlatforms : ['win64'];
+
+    const resInsert = db
+      .prepare(`
+        INSERT INTO games
+          (igdb_id, slug, title, release_date, summary, developer, genres_json, platforms_json, cover_url, hero_url, monitored, status, quality_profile_id, root_folder, latest_known_version, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 'missing', ?, ?, NULL, ?, ?)
+      `)
+      .run(
+        igdbId,
+        slug,
+        String(reqRow.title),
+        (reqRow.release_date as string | null) ?? null,
+        String(reqRow.summary || ''),
+        String(reqRow.developer || ''),
+        String(reqRow.genres_json || '[]'),
+        JSON.stringify(platforms),
+        (reqRow.cover_url as string | null) ?? null,
+        (reqRow.hero_url as string | null) ?? null,
+        (reqRow.quality_profile_id as number | null) ?? defaultProfile?.id ?? null,
+        config.libraryDir,
+        now,
+        now
+      );
+    const gameId = Number(resInsert.lastInsertRowid);
+    logHistory(db, 'game_added', `Added "${reqRow.title}" from approved request`, gameId, {
+      requestedBy: reqRow.requested_by,
+    });
+    return { gameId, status: 'missing' };
+  }
+
+  router.get('/discover', (_req, res) => {
+    res.json(getDiscoverFeed(db, config));
+  });
+
+  router.get('/requests', (req, res) => {
+    const status = typeof req.query.status === 'string' ? req.query.status : 'all';
+    const rows =
+      status && status !== 'all'
+        ? (db
+            .prepare('SELECT * FROM game_requests WHERE status = ? ORDER BY id DESC')
+            .all(status) as Array<Record<string, unknown>>)
+        : (db
+            .prepare('SELECT * FROM game_requests ORDER BY id DESC')
+            .all() as Array<Record<string, unknown>>);
+    res.json(rows.map(mapRequest));
+  });
+
+  const createRequestSchema = z.object({
+    igdbId: z.number().int().positive().nullable().optional(),
+    slug: z.string().optional(),
+    title: z.string().min(1).max(200),
+    releaseDate: z.string().nullable().optional(),
+    summary: z.string().optional(),
+    developer: z.string().optional(),
+    genres: z.array(z.string()).optional(),
+    platforms: z.array(z.string()).optional(),
+    requestedPlatforms: z.array(z.string()).optional(),
+    coverUrl: z.string().nullable().optional(),
+    heroUrl: z.string().nullable().optional(),
+    qualityProfileId: z.number().int().positive().nullable().optional(),
+    requestedBy: z.string().max(80).optional(),
+    note: z.string().max(500).optional(),
+    addons: z
+      .array(
+        z.object({
+          kind: z.enum(['dlc', 'expansion', 'extra']),
+          title: z.string().min(1),
+        })
+      )
+      .optional(),
+  });
+
+  router.post('/requests', (req, res) => {
+    const parsed = createRequestSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid request payload', details: parsed.error.flatten() });
+      return;
+    }
+    const d = parsed.data;
+    const slug = d.slug || slugify(d.title);
+
+    // Prevent duplicate active requests
+    const dup = d.igdbId
+      ? (db
+          .prepare("SELECT id, status FROM game_requests WHERE (igdb_id = ? OR slug = ?) AND status IN ('pending', 'approved')")
+          .get(d.igdbId, slug) as { id: number; status: string } | undefined)
+      : (db
+          .prepare("SELECT id, status FROM game_requests WHERE slug = ? AND status IN ('pending', 'approved')")
+          .get(slug) as { id: number; status: string } | undefined);
+    if (dup) {
+      res.status(409).json({ error: `A ${dup.status} request already exists for "${d.title}"` });
+      return;
+    }
+
+    // Check if already available in library
+    const existingGame = d.igdbId
+      ? (db.prepare('SELECT id, status FROM games WHERE igdb_id = ? OR slug = ?').get(d.igdbId, slug) as
+          | { id: number; status: string }
+          | undefined)
+      : (db.prepare('SELECT id, status FROM games WHERE slug = ?').get(slug) as
+          | { id: number; status: string }
+          | undefined);
+    if (existingGame && existingGame.status === 'available') {
+      res.status(409).json({ error: `"${d.title}" is already available in your library` });
+      return;
+    }
+
+    const now = new Date().toISOString();
+    const defaultProfile = db
+      .prepare('SELECT id FROM quality_profiles ORDER BY id ASC LIMIT 1')
+      .get() as { id: number } | undefined;
+    const requestedPlatforms =
+      d.requestedPlatforms && d.requestedPlatforms.length > 0
+        ? d.requestedPlatforms
+        : d.platforms && d.platforms.length > 0
+          ? d.platforms
+          : ['win64'];
+
+    const insertRes = db
+      .prepare(`
+        INSERT INTO game_requests
+          (igdb_id, slug, title, release_date, summary, developer, genres_json, platforms_json, requested_platforms_json, cover_url, hero_url, quality_profile_id, requested_by, note, status, decline_reason, game_id, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', NULL, ?, ?, ?)
+      `)
+      .run(
+        d.igdbId ?? null,
+        slug,
+        d.title.trim(),
+        d.releaseDate ?? null,
+        d.summary || '',
+        d.developer || '',
+        JSON.stringify(d.genres || []),
+        JSON.stringify(d.platforms || requestedPlatforms),
+        JSON.stringify(requestedPlatforms),
+        d.coverUrl ?? null,
+        d.heroUrl ?? null,
+        d.qualityProfileId ?? defaultProfile?.id ?? null,
+        (d.requestedBy || 'Admin').trim() || 'Admin',
+        (d.note || '').trim(),
+        existingGame?.id ?? null,
+        now,
+        now
+      );
+    const requestId = Number(insertRes.lastInsertRowid);
+    const reqRow = db.prepare('SELECT * FROM game_requests WHERE id = ?').get(requestId) as Record<string, unknown>;
+
+    const autoApprove = getSetting(db, 'auto_approve_requests', 'false') === 'true';
+    if (autoApprove) {
+      const ensured = ensureGameForRequest(reqRow);
+      if (d.addons && d.addons.length > 0) {
+        const existingAddons = (
+          db.prepare('SELECT COUNT(*) AS c FROM game_addons WHERE game_id = ?').get(ensured.gameId) as { c: number }
+        ).c;
+        if (existingAddons === 0) {
+          const insertAddon = db.prepare(
+            'INSERT INTO game_addons (game_id, kind, title, monitored, installed) VALUES (?, ?, ?, 1, 0)'
+          );
+          for (const a of d.addons) insertAddon.run(ensured.gameId, a.kind, a.title);
+        }
+      }
+      const nextStatus = ensured.status === 'available' ? 'available' : 'approved';
+      db.prepare('UPDATE game_requests SET status = ?, game_id = ?, updated_at = ? WHERE id = ?').run(
+        nextStatus,
+        ensured.gameId,
+        new Date().toISOString(),
+        requestId
+      );
+      logHistory(
+        db,
+        'request_approved',
+        `Auto-approved request for "${d.title}"`,
+        ensured.gameId,
+        { requestedBy: d.requestedBy || 'Admin' }
+      );
+      broadcast('library_updated', { gameId: ensured.gameId, action: 'created' });
+    } else {
+      logHistory(db, 'game_requested', `Requested "${d.title}"`, existingGame?.id ?? null, {
+        requestedBy: d.requestedBy || 'Admin',
+        requestedPlatforms,
+      });
+    }
+
+    broadcast('requests_updated', { requestId, action: 'created' });
+    const finalRow = db.prepare('SELECT * FROM game_requests WHERE id = ?').get(requestId) as Record<string, unknown>;
+    res.status(201).json(mapRequest(finalRow));
+  });
+
+  router.post('/requests/:id/approve', (req, res) => {
+    const id = Number(req.params.id);
+    const reqRow = db.prepare('SELECT * FROM game_requests WHERE id = ?').get(id) as
+      | Record<string, unknown>
+      | undefined;
+    if (!reqRow) {
+      res.status(404).json({ error: 'Request not found' });
+      return;
+    }
+    const ensured = ensureGameForRequest(reqRow);
+    const nextStatus = ensured.status === 'available' ? 'available' : 'approved';
+    db.prepare(
+      'UPDATE game_requests SET status = ?, game_id = ?, decline_reason = NULL, updated_at = ? WHERE id = ?'
+    ).run(nextStatus, ensured.gameId, new Date().toISOString(), id);
+
+    logHistory(db, 'request_approved', `Approved request for "${reqRow.title}"`, ensured.gameId, {
+      requestedBy: reqRow.requested_by,
+    });
+    broadcast('requests_updated', { requestId: id, status: nextStatus });
+    broadcast('library_updated', { gameId: ensured.gameId, action: 'approved' });
+
+    const updated = db.prepare('SELECT * FROM game_requests WHERE id = ?').get(id) as Record<string, unknown>;
+    res.json(mapRequest(updated));
+  });
+
+  router.post('/requests/:id/decline', (req, res) => {
+    const id = Number(req.params.id);
+    const reqRow = db.prepare('SELECT * FROM game_requests WHERE id = ?').get(id) as
+      | Record<string, unknown>
+      | undefined;
+    if (!reqRow) {
+      res.status(404).json({ error: 'Request not found' });
+      return;
+    }
+    const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim() : '';
+    db.prepare(
+      "UPDATE game_requests SET status = 'declined', decline_reason = ?, updated_at = ? WHERE id = ?"
+    ).run(reason || null, new Date().toISOString(), id);
+
+    logHistory(db, 'request_declined', `Declined request for "${reqRow.title}"`, (reqRow.game_id as number | null) ?? null, {
+      reason,
+    });
+    broadcast('requests_updated', { requestId: id, status: 'declined' });
+
+    const updated = db.prepare('SELECT * FROM game_requests WHERE id = ?').get(id) as Record<string, unknown>;
+    res.json(mapRequest(updated));
+  });
+
+  router.delete('/requests/:id', (req, res) => {
+    const id = Number(req.params.id);
+    db.prepare('DELETE FROM game_requests WHERE id = ?').run(id);
+    broadcast('requests_updated', { requestId: id, action: 'deleted' });
+    res.status(204).send();
   });
 
   return router;

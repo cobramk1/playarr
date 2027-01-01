@@ -155,12 +155,36 @@ export function initDatabase(config: AppConfig): PlayarrDB {
       updated_at TEXT NOT NULL
     );
 
+    CREATE TABLE IF NOT EXISTS game_requests (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      igdb_id INTEGER,
+      slug TEXT NOT NULL,
+      title TEXT NOT NULL,
+      release_date TEXT,
+      summary TEXT,
+      developer TEXT,
+      genres_json TEXT NOT NULL DEFAULT '[]',
+      platforms_json TEXT NOT NULL DEFAULT '[]',
+      requested_platforms_json TEXT NOT NULL DEFAULT '[]',
+      cover_url TEXT,
+      hero_url TEXT,
+      quality_profile_id INTEGER REFERENCES quality_profiles(id) ON DELETE SET NULL,
+      requested_by TEXT NOT NULL DEFAULT 'Admin',
+      note TEXT NOT NULL DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'pending',
+      decline_reason TEXT,
+      game_id INTEGER REFERENCES games(id) ON DELETE SET NULL,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
     CREATE INDEX IF NOT EXISTS idx_artifacts_game_id ON artifacts(game_id);
     CREATE INDEX IF NOT EXISTS idx_addons_game_id ON game_addons(game_id);
     CREATE INDEX IF NOT EXISTS idx_queue_status ON queue_jobs(status);
     CREATE INDEX IF NOT EXISTS idx_history_created ON history_events(created_at DESC);
     CREATE INDEX IF NOT EXISTS idx_indexers_priority ON indexers(priority ASC);
     CREATE INDEX IF NOT EXISTS idx_download_clients_priority ON download_clients(priority ASC);
+    CREATE INDEX IF NOT EXISTS idx_requests_status ON game_requests(status);
   `);
 
   migrateQueueJobsColumns(db);
@@ -199,6 +223,7 @@ function seedDefaults(db: PlayarrDB, config: AppConfig): void {
     igdb_client_secret: config.igdbClientSecret,
     steamgriddb_api_key: config.steamGridDbApiKey,
     auto_create_on_watch: 'false',
+    auto_approve_requests: 'false',
   };
   for (const [key, value] of Object.entries(defaultSettings)) {
     insertSetting.run(key, value);
